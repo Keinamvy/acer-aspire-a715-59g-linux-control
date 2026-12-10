@@ -13,7 +13,7 @@ use acer_core::ipc::{
     ClientMessage, FullStatus, IpcRequest, IpcResponse, PeripheralTarget, ServerMessage,
     SyncIpcClient, TelemetrySnapshot,
 };
-use acer_core::keyboard::{KeyboardEffect, RgbColor};
+use acer_core::keyboard::{EffectSpeed, KeyboardEffect, RgbColor};
 use acer_core::power::{ApplyPowerOptions, PowerProfile};
 use acer_core::sysfs::MockSysfs;
 use acer_core::AcerController;
@@ -66,6 +66,7 @@ pub enum BackendCommand {
         cc_scale: bool,
     },
     SetKeyboardEffect(KeyboardEffect),
+    SetKeyboardEffectSpeed(EffectSpeed),
     SetKeyboardTimeout(u16),
     SetFlexiCharger {
         enabled: bool,
@@ -256,6 +257,7 @@ fn apply_demo_command_inner(
         BackendCommand::SetBrightness(level) => ctrl.set_brightness(*level)?,
         BackendCommand::SetRgbColor { color, cc_scale } => ctrl.set_rgb_color(*color, *cc_scale)?,
         BackendCommand::SetKeyboardEffect(effect) => ctrl.set_keyboard_effect(*effect)?,
+        BackendCommand::SetKeyboardEffectSpeed(speed) => ctrl.set_keyboard_effect_speed(*speed)?,
         BackendCommand::SetKeyboardTimeout(secs) => ctrl.set_keyboard_timeout(*secs)?,
         BackendCommand::SetFlexiCharger {
             enabled,
@@ -572,8 +574,15 @@ fn command_to_ipc(cmd: &BackendCommand) -> Option<(IpcRequest, bool)> {
             },
             false,
         )),
-        BackendCommand::SetKeyboardEffect(effect) => {
-            Some((IpcRequest::SetKeyboardEffect { effect: *effect }, false))
+        BackendCommand::SetKeyboardEffect(effect) => Some((
+            IpcRequest::SetKeyboardEffect {
+                effect: *effect,
+                speed: None,
+            },
+            false,
+        )),
+        BackendCommand::SetKeyboardEffectSpeed(speed) => {
+            Some((IpcRequest::SetKeyboardEffectSpeed { speed: *speed }, false))
         }
         BackendCommand::SetKeyboardTimeout(secs) => {
             Some((IpcRequest::SetKeyboardTimeout { secs: *secs }, false))

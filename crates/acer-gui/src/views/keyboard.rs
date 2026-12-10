@@ -1,9 +1,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use acer_core::keyboard::{
-    cycle_frame_color, pulse_frame_color, thermal_frame_color, KeyboardEffect, KeyboardState,
-    RgbColor, RGB_PRESETS,
+    cycle_frame_color, initial_phase_for_color, pulse_frame_color, thermal_frame_color,
+    EffectSpeed, KeyboardEffect, KeyboardState, RgbColor, RGB_PRESETS,
 };
 use gtk4::cairo;
 use gtk4::gdk;
@@ -35,6 +36,12 @@ pub const EFFECT_MODES: [(KeyboardEffect, &str); 5] = [
     (KeyboardEffect::Pulse, "Pulse"),
     (KeyboardEffect::Cycle, "Cycle"),
     (KeyboardEffect::Thermal, "Thermal"),
+];
+
+pub const SPEED_MODES: [(EffectSpeed, &str); 3] = [
+    (EffectSpeed::Slow, "Slow"),
+    (EffectSpeed::Medium, "Normal"),
+    (EffectSpeed::Fast, "Fast"),
 ];
 
 pub fn rgba_to_rgb_color(rgba: &gdk::RGBA) -> RgbColor {
@@ -89,6 +96,7 @@ pub fn timeout_step_index(secs: u16) -> usize {
 struct PreviewState {
     keyboard: KeyboardState,
     breath_phase: f64,
+    phase_offset: f64,
     max_temp_c: u8,
 }
 
@@ -97,6 +105,7 @@ impl Default for PreviewState {
         Self {
             keyboard: KeyboardState::default(),
             breath_phase: 0.0,
+            phase_offset: 0.0,
             max_temp_c: 46,
         }
     }
@@ -112,6 +121,8 @@ pub struct KeyboardView {
     color_dialog_btn: gtk4::ColorDialogButton,
     cc_scale_btn: gtk4::ToggleButton,
     effect_btns: Rc<Vec<(KeyboardEffect, gtk4::ToggleButton)>>,
+    speed_row: gtk4::Box,
+    speed_btns: Rc<Vec<(EffectSpeed, gtk4::ToggleButton)>>,
     effect_badge: gtk4::Label,
     brightness_btns: Rc<Vec<gtk4::ToggleButton>>,
     timeout_btns: Rc<Vec<gtk4::ToggleButton>>,
@@ -119,6 +130,7 @@ pub struct KeyboardView {
     hex_pill: gtk4::Label,
     local_state: Rc<RefCell<KeyboardState>>,
     syncing: Rc<Cell<bool>>,
+    pending_until: Rc<Cell<Option<Instant>>>,
 }
 
 impl KeyboardView {
@@ -130,6 +142,7 @@ impl KeyboardView {
         root.set_margin_end(16);
 
         let syncing = Rc::new(Cell::new(false));
+        let pending_until: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
         let local_state = Rc::new(RefCell::new(KeyboardState::default()));
         let preview_state = Rc::new(RefCell::new(PreviewState::default()));
 
@@ -216,20 +229,38 @@ impl KeyboardView {
             } else {
                 first_effect = Some(btn.clone());
             }
-            let b = backend.clone();
-            let sync_f = syncing.clone();
-            let loc = local_state.clone();
-            btn.connect_toggled(move |t| {
-                if sync_f.get() || !t.is_active() {
-                    return;
-                }
-                loc.borrow_mut().effect = eff;
-                b.send(BackendCommand::SetKeyboardEffect(eff));
-            });
             effect_seg.append(&btn);
             effect_btns.push((eff, btn));
         }
         effect_card.append(&effect_seg);
+
+        // Speed option row for Pulse / Cycle
+        let speed_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        let speed_lbl = gtk4::Label::new(Some("Speed"));
+        speed_lbl.add_css_class("section-label");
+        speed_lbl.set_xalign(0.0);
+        speed_lbl.set_hexpand(true);
+
+        let speed_seg = gtk4::Box::new(gtk4::Orientation::Horizontal, 2);
+        speed_seg.add_css_class("segmented-group");
+        let mut speed_btns = Vec::with_capacity(SPEED_MODES.len());
+        let mut first_speed: Option<gtk4::ToggleButton> = None;
+        for (spd, label) in SPEED_MODES {
+            let btn = gtk4::ToggleButton::with_label(label);
+            btn.add_css_class("segmented-btn");
+            if let Some(ref g) = first_speed {
+                btn.set_group(Some(g));
+            } else {
+                first_speed = Some(btn.clone());
+            }
+            speed_seg.append(&btn);
+            speed_btns.push((spd, btn));
+        }
+        speed_row.append(&speed_lbl);
+        speed_row.append(&speed_seg);
+        speed_row.set_sensitive(false);
+        effect_card.append(&speed_row);
+
         root.append(&effect_card);
 
         // Color & Swatches Card
@@ -448,7 +479,7 @@ impl KeyboardView {
             });
         }
 
-        Self {
+        let view = Self {
             widget: root,
             preview_area,
             preview_state,
@@ -457,6 +488,8 @@ impl KeyboardView {
             color_dialog_btn,
             cc_scale_btn,
             effect_btns: Rc::new(effect_btns),
+            speed_row,
+            speed_btns: Rc::new(speed_btns),
             effect_badge,
             brightness_btns: Rc::new(brightness_btns),
             timeout_btns: Rc::new(timeout_btns),
@@ -464,22 +497,81 @@ impl KeyboardView {
             hex_pill,
             local_state,
             syncing,
+            pending_until,
+        };
+
+        // Wire effect toggle buttons with immediate optimistic preview + pending suppression window
+        for (eff, btn) in view.effect_btns.iter() {
+            let eff = *eff;
+            let b = backend.clone();
+            let v = view.clone();
+            btn.connect_toggled(move |t| {
+                if v.syncing.get() || !t.is_active() {
+                    return;
+                }
+                v.pending_until
+                    .set(Some(Instant::now() + Duration::from_millis(450)));
+                let next_kb = {
+                    let mut st = v.local_state.borrow_mut();
+                    st.effect = eff;
+                    st.clone()
+                };
+                v.apply_preview_and_badges(&next_kb, v.preview_state.borrow().max_temp_c, true);
+                b.send(BackendCommand::SetKeyboardEffect(eff));
+            });
         }
+
+        // Wire speed toggle buttons cleanly without resetting animation phase
+        for (spd, btn) in view.speed_btns.iter() {
+            let spd = *spd;
+            let b = backend.clone();
+            let v = view.clone();
+            btn.connect_toggled(move |t| {
+                if v.syncing.get() || !t.is_active() {
+                    return;
+                }
+                v.pending_until
+                    .set(Some(Instant::now() + Duration::from_millis(450)));
+                let next_kb = {
+                    let mut st = v.local_state.borrow_mut();
+                    st.effect_speed = spd;
+                    st.clone()
+                };
+                v.apply_preview_and_badges(&next_kb, v.preview_state.borrow().max_temp_c, false);
+                b.send(BackendCommand::SetKeyboardEffectSpeed(spd));
+            });
+        }
+
+        view
     }
 
     pub fn update(&self, kb: &KeyboardState, max_temp_c: u8) {
-        *self.local_state.borrow_mut() = kb.clone();
-        {
-            let mut st = self.preview_state.borrow_mut();
-            st.keyboard = kb.clone();
-            st.max_temp_c = max_temp_c;
+        let pending_active = self
+            .pending_until
+            .get()
+            .is_some_and(|until| Instant::now() < until);
+        if pending_active {
+            let local = self.local_state.borrow().clone();
+            if kb.effect != local.effect || kb.effect_speed != local.effect_speed {
+                // Ignore stale in-flight periodic snapshot until daemon confirms new effect/speed.
+                return;
+            }
+            self.pending_until.set(None);
         }
+
+        let prev_effect = self.local_state.borrow().effect;
+        *self.local_state.borrow_mut() = kb.clone();
 
         self.syncing.set(true);
         self.color_dialog_btn.set_rgba(&rgb_color_to_rgba(kb.color));
         self.cc_scale_btn.set_active(kb.cc_scale);
         for (eff, btn) in self.effect_btns.iter() {
             if *eff == kb.effect {
+                btn.set_active(true);
+            }
+        }
+        for (spd, btn) in self.speed_btns.iter() {
+            if *spd == kb.effect_speed {
                 btn.set_active(true);
             }
         }
@@ -494,7 +586,25 @@ impl KeyboardView {
         }
         self.syncing.set(false);
 
-        let show_selected_swatch = matches!(kb.effect, KeyboardEffect::Static | KeyboardEffect::Pulse);
+        self.apply_preview_and_badges(kb, max_temp_c, prev_effect != kb.effect);
+    }
+
+    fn apply_preview_and_badges(&self, kb: &KeyboardState, max_temp_c: u8, effect_changed: bool) {
+        {
+            let mut st = self.preview_state.borrow_mut();
+            if effect_changed {
+                let init_phase = initial_phase_for_color(kb.effect, kb.color);
+                st.phase_offset = (init_phase - st.breath_phase).rem_euclid(1.0);
+            }
+            st.keyboard = kb.clone();
+            st.max_temp_c = max_temp_c;
+        }
+
+        self.speed_row
+            .set_sensitive(matches!(kb.effect, KeyboardEffect::Pulse | KeyboardEffect::Cycle));
+
+        let show_selected_swatch =
+            matches!(kb.effect, KeyboardEffect::Static | KeyboardEffect::Pulse);
         for (color, btn) in self.swatch_buttons.iter() {
             if show_selected_swatch && *color == kb.color {
                 btn.add_css_class("selected");
@@ -503,16 +613,18 @@ impl KeyboardView {
             }
         }
 
+        let b_idx = brightness_step_index(kb.brightness);
         let b_label = BRIGHTNESS_STEPS[b_idx].0;
+        let speed_lbl = kb.effect_speed.label();
         let (effect_lbl, badge_lbl) = match kb.effect {
-            KeyboardEffect::Static => ("Static", "Solid"),
-            KeyboardEffect::Breath => ("Breath", "HW 15-Color"),
-            KeyboardEffect::Pulse => ("Pulse", "SW 12Hz"),
-            KeyboardEffect::Cycle => ("Cycle", "SW Rainbow"),
-            KeyboardEffect::Thermal => ("Thermal", "Live Temp"),
+            KeyboardEffect::Static => ("Static", "Solid".to_string()),
+            KeyboardEffect::Breath => ("Breath", "HW 15-Color".to_string()),
+            KeyboardEffect::Pulse => ("Pulse", format!("SW · {speed_lbl}")),
+            KeyboardEffect::Cycle => ("Cycle", format!("SW · {speed_lbl}")),
+            KeyboardEffect::Thermal => ("Thermal", "Live Temp".to_string()),
         };
         self.mode_pill.set_text(&format!("{effect_lbl} · {b_label}"));
-        self.effect_badge.set_text(badge_lbl);
+        self.effect_badge.set_text(&badge_lbl);
 
         let shown_color = match kb.effect {
             KeyboardEffect::Thermal => thermal_frame_color(max_temp_c),
@@ -527,6 +639,14 @@ impl KeyboardView {
                 shown_color.r, shown_color.g, shown_color.b
             ),
         });
+
+        let target_ms = match kb.effect {
+            KeyboardEffect::Breath => 2800,
+            _ => kb.effect_speed.cycle_ms(),
+        };
+        if self.breath_anim.duration() != target_ms {
+            self.breath_anim.set_duration(target_ms);
+        }
 
         let should_animate = kb.brightness > 0
             && matches!(
@@ -549,10 +669,11 @@ fn draw_keyboard_preview(cr: &cairo::Context, width: f64, height: f64, st: &Prev
     let kb = &st.keyboard;
     let level = (kb.brightness as f64 / 255.0).clamp(0.0, 1.0);
 
+    let phase = (st.breath_phase + st.phase_offset).rem_euclid(1.0);
     let (r, g, b, pulse) = match kb.effect {
         KeyboardEffect::Breath => {
-            let c = cycle_frame_color(st.breath_phase);
-            let wave = 0.28 + 0.72 * (0.5 - 0.5 * (st.breath_phase * std::f64::consts::TAU).cos());
+            let c = cycle_frame_color(phase);
+            let wave = 0.28 + 0.72 * (0.5 - 0.5 * (phase * std::f64::consts::TAU).cos());
             (c.r as f64 / 255.0, c.g as f64 / 255.0, c.b as f64 / 255.0, wave)
         }
         KeyboardEffect::Pulse => {
@@ -562,7 +683,7 @@ fn draw_keyboard_preview(cr: &cairo::Context, width: f64, height: f64, st: &Prev
                 kb.color
             };
             let boost = if kb.cc_scale { 1.35 } else { 1.0 };
-            let c = pulse_frame_color(base, st.breath_phase);
+            let c = pulse_frame_color(base, phase);
             (
                 ((c.r as f64 / 255.0) * boost).min(1.0),
                 ((c.g as f64 / 255.0) * boost).min(1.0),
@@ -571,7 +692,7 @@ fn draw_keyboard_preview(cr: &cairo::Context, width: f64, height: f64, st: &Prev
             )
         }
         KeyboardEffect::Cycle => {
-            let c = cycle_frame_color(st.breath_phase);
+            let c = cycle_frame_color(phase);
             (c.r as f64 / 255.0, c.g as f64 / 255.0, c.b as f64 / 255.0, 1.0)
         }
         KeyboardEffect::Thermal => {

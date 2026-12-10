@@ -9,7 +9,7 @@ use crate::battery::BatteryStatus;
 use crate::config::AppConfig;
 use crate::error::{AcerError, Result};
 use crate::fan::{FanCurve, FanMode, FanStatus};
-use crate::keyboard::{KeyboardEffect, KeyboardState, RgbColor};
+use crate::keyboard::{EffectSpeed, KeyboardEffect, KeyboardState, RgbColor};
 use crate::peripherals::PeripheralState;
 use crate::power::{PowerProfile, PowerStatus};
 
@@ -74,6 +74,11 @@ pub enum IpcRequest {
     SetRgbBreath,
     SetKeyboardEffect {
         effect: KeyboardEffect,
+        #[serde(default)]
+        speed: Option<EffectSpeed>,
+    },
+    SetKeyboardEffectSpeed {
+        speed: EffectSpeed,
     },
     SetKeyboardTimeout {
         secs: u16,

@@ -2,8 +2,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use acer_core::AcerController;
 use acer_core::config::{AppConfig, DEFAULT_CONFIG_PATH};
@@ -15,8 +14,8 @@ use acer_core::ipc::{
     ServerMessage, TelemetrySnapshot,
 };
 use acer_core::keyboard::{
-    KeyboardEffect, RgbColor, cycle_frame_color, pulse_frame_color, set_rgb_static,
-    thermal_frame_color,
+    KeyboardEffect, KeyboardState, RgbColor, cycle_frame_color, initial_phase_for_color,
+    pulse_frame_color, set_rgb_static, thermal_frame_color,
 };
 use acer_core::power::{ApplyPowerOptions, PowerProfile};
 use acer_core::sysfs::{MockSysfs, RealSysfs};
@@ -25,7 +24,7 @@ use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{Mutex, Notify, broadcast, oneshot, watch};
+use tokio::sync::{Mutex, broadcast, oneshot, watch};
 use tokio::task::JoinSet;
 
 const TELEMETRY_INTERVAL: Duration = Duration::from_millis(1500);
@@ -127,6 +126,13 @@ impl ControllerHandle {
 
     fn set_keyboard_effect(&mut self, effect: KeyboardEffect) -> Result<()> {
         on_controller!(self, c => c.set_keyboard_effect(effect))
+    }
+
+    fn set_keyboard_effect_speed(
+        &mut self,
+        speed: acer_core::keyboard::EffectSpeed,
+    ) -> Result<()> {
+        on_controller!(self, c => c.set_keyboard_effect_speed(speed))
     }
 
     fn apply_anim_rgb(&mut self, color: RgbColor, cc_scale: bool) -> Result<()> {
@@ -288,8 +294,7 @@ struct DaemonState {
     clamshell: Arc<std::sync::Mutex<ClamshellManager>>,
     config_path: PathBuf,
     telemetry_tx: broadcast::Sender<TelemetrySnapshot>,
-    rgb_notify: Arc<Notify>,
-    rgb_gen: Arc<AtomicU64>,
+    kb_watch_tx: watch::Sender<KeyboardState>,
 }
 
 #[tokio::main]
@@ -436,18 +441,23 @@ async fn run_daemon(
         let _ = tx.send(());
     }
 
+    let initial_kb = handle.config().keyboard.clone();
     let (telemetry_tx, _) = broadcast::channel(BROADCAST_CAPACITY);
+    let (kb_watch_tx, kb_watch_rx) = watch::channel(initial_kb);
     let state = DaemonState {
         controller: Arc::new(Mutex::new(handle)),
         clamshell: Arc::new(std::sync::Mutex::new(clamshell)),
         config_path: cli.config.clone(),
         telemetry_tx,
-        rgb_notify: Arc::new(Notify::new()),
-        rgb_gen: Arc::new(AtomicU64::new(0)),
+        kb_watch_tx,
     };
 
     let ticker_handle = tokio::spawn(telemetry_ticker_loop(state.clone(), shutdown_rx.clone()));
-    let rgb_anim_handle = tokio::spawn(rgb_animation_loop(state.clone(), shutdown_rx.clone()));
+    let rgb_anim_handle = tokio::spawn(rgb_animation_loop(
+        state.clone(),
+        kb_watch_rx,
+        shutdown_rx.clone(),
+    ));
     let mut client_tasks = JoinSet::new();
 
     loop {
@@ -551,83 +561,128 @@ async fn telemetry_ticker_loop(state: DaemonState, mut shutdown_rx: watch::Recei
     }
 }
 
-async fn rgb_animation_loop(state: DaemonState, mut shutdown_rx: watch::Receiver<bool>) {
-    const ANIM_FRAME: Duration = Duration::from_millis(85);
+async fn rgb_animation_loop(
+    state: DaemonState,
+    mut kb_rx: watch::Receiver<KeyboardState>,
+    mut shutdown_rx: watch::Receiver<bool>,
+) {
+    const ANIM_FRAME: Duration = Duration::from_millis(33);
     const THERMAL_FRAME: Duration = Duration::from_millis(1500);
 
-    let mut phase: f64 = 0.0;
-    let mut last_gen = state.rgb_gen.load(Ordering::Relaxed);
+    let mut active_effect: Option<KeyboardEffect> = None;
+    let mut active_speed = acer_core::keyboard::EffectSpeed::Medium;
+    let mut phase_offset: f64 = 0.0;
+    let mut phase_origin = Instant::now();
     let mut last_color: Option<RgbColor> = None;
+
+    let mut frame_timer = tokio::time::interval(ANIM_FRAME);
+    frame_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     loop {
         if *shutdown_rx.borrow() {
             break;
         }
 
-        let cur_gen = state.rgb_gen.load(Ordering::Relaxed);
-        if cur_gen != last_gen {
-            last_gen = cur_gen;
+        let kb = kb_rx.borrow().clone();
+        let now = Instant::now();
+
+        if active_effect != Some(kb.effect) {
+            active_effect = Some(kb.effect);
+            active_speed = kb.effect_speed;
+            phase_offset = initial_phase_for_color(kb.effect, kb.color);
+            phase_origin = now;
+            // Record the initial color just written by set_keyboard_effect so tick 0
+            // doesn't re-write the same color or flash abruptly.
+            last_color = match kb.effect {
+                KeyboardEffect::Pulse => Some(pulse_frame_color(kb.color, phase_offset)),
+                KeyboardEffect::Cycle => Some(cycle_frame_color(phase_offset)),
+                _ => None,
+            };
+        } else if active_speed != kb.effect_speed {
+            let elapsed = now.duration_since(phase_origin).as_secs_f64();
+            phase_offset = (phase_offset + elapsed / active_speed.cycle_secs()).rem_euclid(1.0);
+            phase_origin = now;
+            active_speed = kb.effect_speed;
+        }
+
+        if kb.brightness == 0 || !matches!(kb.effect, KeyboardEffect::Pulse | KeyboardEffect::Cycle | KeyboardEffect::Thermal) {
             last_color = None;
-            phase = 0.0;
-        }
-
-        let kb = {
-            let guard = state.controller.lock().await;
-            guard.config().keyboard.clone()
-        };
-
-        let delay = match kb.effect {
-            KeyboardEffect::Pulse | KeyboardEffect::Cycle if kb.brightness > 0 => ANIM_FRAME,
-            KeyboardEffect::Thermal if kb.brightness > 0 => THERMAL_FRAME,
-            _ => {
-                last_color = None;
-                tokio::select! {
-                    _ = state.rgb_notify.notified() => continue,
-                    res = shutdown_rx.changed() => {
-                        if res.is_err() || *shutdown_rx.borrow() {
-                            break;
-                        }
-                        continue;
+            tokio::select! {
+                res = kb_rx.changed() => {
+                    if res.is_err() {
+                        break;
                     }
+                    continue;
                 }
-            }
-        };
-
-        tokio::select! {
-            _ = tokio::time::sleep(delay) => {}
-            _ = state.rgb_notify.notified() => continue,
-            res = shutdown_rx.changed() => {
-                if res.is_err() || *shutdown_rx.borrow() {
-                    break;
+                res = shutdown_rx.changed() => {
+                    if res.is_err() || *shutdown_rx.borrow() {
+                        break;
+                    }
+                    continue;
                 }
-                continue;
             }
         }
 
-        if state.rgb_gen.load(Ordering::Relaxed) != last_gen {
+        if kb.effect == KeyboardEffect::Thermal {
+            tokio::select! {
+                _ = tokio::time::sleep(THERMAL_FRAME) => {}
+                res = kb_rx.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                res = shutdown_rx.changed() => {
+                    if res.is_err() || *shutdown_rx.borrow() {
+                        break;
+                    }
+                    continue;
+                }
+            }
+        } else {
+            tokio::select! {
+                _ = frame_timer.tick() => {}
+                res = kb_rx.changed() => {
+                    if res.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                res = shutdown_rx.changed() => {
+                    if res.is_err() || *shutdown_rx.borrow() {
+                        break;
+                    }
+                    continue;
+                }
+            }
+        }
+
+        let kb_now = kb_rx.borrow().clone();
+        if kb_now.brightness == 0 || !matches!(kb_now.effect, KeyboardEffect::Pulse | KeyboardEffect::Cycle | KeyboardEffect::Thermal) {
             continue;
         }
 
-        phase = (phase + 0.025).rem_euclid(1.0);
+        let elapsed = Instant::now().duration_since(phase_origin).as_secs_f64();
+        let phase = (phase_offset + elapsed / kb_now.effect_speed.cycle_secs()).rem_euclid(1.0);
+
         if let Ok(guard) = state.controller.clone().try_lock_owned() {
-            let next_phase = phase;
             let prev = last_color;
             let res = tokio::task::spawn_blocking(move || {
                 let mut ctrl = guard;
-                let kb = ctrl.config().keyboard.clone();
-                if kb.brightness == 0 {
+                let cfg_kb = ctrl.config().keyboard.clone();
+                if cfg_kb.brightness == 0 {
                     return Ok(None);
                 }
-                let frame = match kb.effect {
-                    KeyboardEffect::Pulse => pulse_frame_color(kb.color, next_phase),
-                    KeyboardEffect::Cycle => cycle_frame_color(next_phase),
+                let frame = match cfg_kb.effect {
+                    KeyboardEffect::Pulse => pulse_frame_color(cfg_kb.color, phase),
+                    KeyboardEffect::Cycle => cycle_frame_color(phase),
                     KeyboardEffect::Thermal => thermal_frame_color(ctrl.read_max_temp()),
                     KeyboardEffect::Static | KeyboardEffect::Breath => return Ok(None),
                 };
                 if prev == Some(frame) {
                     return Ok(Some(frame));
                 }
-                ctrl.apply_anim_rgb(frame, kb.cc_scale)?;
+                ctrl.apply_anim_rgb(frame, cfg_kb.cc_scale)?;
                 Ok::<Option<RgbColor>, AcerError>(Some(frame))
             })
             .await;
@@ -765,23 +820,24 @@ async fn execute_single_request(state: &DaemonState, req: IpcRequest) -> IpcResp
             | IpcRequest::SetRgbColor { .. }
             | IpcRequest::SetRgbBreath
             | IpcRequest::SetKeyboardEffect { .. }
+            | IpcRequest::SetKeyboardEffectSpeed { .. }
             | IpcRequest::SetKeyboardTimeout { .. }
     );
     let guard = state.controller.clone().lock_owned().await;
     let clamshell = state.clamshell.clone();
     let config_path = state.config_path.clone();
     let telemetry_tx = state.telemetry_tx.clone();
+    let kb_watch_tx = state.kb_watch_tx.clone();
 
     let res = tokio::task::spawn_blocking(move || {
         let mut ctrl = guard;
-        handle_controller_request(&mut ctrl, &clamshell, &config_path, &telemetry_tx, req)
+        let out = handle_controller_request(&mut ctrl, &clamshell, &config_path, &telemetry_tx, req);
+        if is_kb_req && out.is_ok() {
+            let _ = kb_watch_tx.send(ctrl.config().keyboard.clone());
+        }
+        out
     })
     .await;
-
-    if is_kb_req {
-        state.rgb_gen.fetch_add(1, Ordering::Relaxed);
-        state.rgb_notify.notify_one();
-    }
 
     match res {
         Ok(Ok(resp)) => resp,
@@ -872,7 +928,13 @@ fn apply_mutating_request(
         IpcRequest::SetBrightness { level } => ctrl.set_brightness(level),
         IpcRequest::SetRgbColor { color, cc_scale } => ctrl.set_rgb_color(color, cc_scale),
         IpcRequest::SetRgbBreath => ctrl.set_rgb_breath(),
-        IpcRequest::SetKeyboardEffect { effect } => ctrl.set_keyboard_effect(effect),
+        IpcRequest::SetKeyboardEffect { effect, speed } => {
+            if let Some(s) = speed {
+                ctrl.set_keyboard_effect_speed(s)?;
+            }
+            ctrl.set_keyboard_effect(effect)
+        }
+        IpcRequest::SetKeyboardEffectSpeed { speed } => ctrl.set_keyboard_effect_speed(speed),
         IpcRequest::SetKeyboardTimeout { secs } => ctrl.set_keyboard_timeout(secs),
         IpcRequest::SetFlexiCharger {
             enabled,

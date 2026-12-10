@@ -9,8 +9,9 @@ use crate::fan::{
     XRAM_CPU_CURVE_BASE,
 };
 use crate::keyboard::{
-    cycle_frame_color, pulse_frame_color, set_brightness, set_idle_timeout, set_rgb_breath,
-    set_rgb_static, thermal_frame_color, KeyboardEffect, RgbColor,
+    cycle_frame_color, initial_phase_for_color, pulse_frame_color, set_brightness,
+    set_idle_timeout, set_rgb_breath, set_rgb_static, thermal_frame_color, EffectSpeed,
+    KeyboardEffect, RgbColor,
 };
 use crate::peripherals::{read_peripherals_status, set_touchpad, set_webcam, set_win_lock};
 use crate::power::{
@@ -168,7 +169,13 @@ fn flexicharger_and_peripherals_roundtrip() {
 #[test]
 fn keyboard_effect_generators_and_controller_transitions() {
     let base = RgbColor { r: 200, g: 100, b: 50 };
+    assert_eq!(pulse_frame_color(base, 0.5), base);
     assert!(pulse_frame_color(base, 0.0).r < pulse_frame_color(base, 0.5).r);
+    assert!((initial_phase_for_color(KeyboardEffect::Pulse, base) - 0.5).abs() < 1e-9);
+    // Cyan hue (~0.46) matches closely from initial_phase_for_color
+    let cyan = RgbColor { r: 0, g: 255, b: 200 };
+    let h_cyan = initial_phase_for_color(KeyboardEffect::Cycle, cyan);
+    assert!((0.40..0.55).contains(&h_cyan));
     let cyc0 = cycle_frame_color(0.0);
     let cyc3 = cycle_frame_color(0.3333);
     assert_ne!(cyc0, cyc3);
@@ -182,6 +189,8 @@ fn keyboard_effect_generators_and_controller_transitions() {
         AppConfig::default(),
         true,
     );
+    ctrl.set_keyboard_effect_speed(EffectSpeed::Fast).unwrap();
+    assert_eq!(ctrl.config.keyboard.effect_speed, EffectSpeed::Fast);
     for effect in [
         KeyboardEffect::Cycle,
         KeyboardEffect::Pulse,

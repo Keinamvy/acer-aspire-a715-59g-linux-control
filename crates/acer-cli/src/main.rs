@@ -12,7 +12,9 @@ use acer_core::ec::MockEcTransport;
 use acer_core::error::{AcerError, Result};
 use acer_core::fan::{scan_xram, FanCurve, FanMode};
 use acer_core::ipc::{FullStatus, IpcRequest, IpcResponse, PeripheralTarget, SyncIpcClient, DEFAULT_SOCKET_PATH};
-use acer_core::keyboard::{parse_brightness_arg, validate_timeout, KeyboardEffect, RgbColor, RGB_PRESETS};
+use acer_core::keyboard::{
+    parse_brightness_arg, validate_timeout, EffectSpeed, KeyboardEffect, RgbColor, RGB_PRESETS,
+};
 use acer_core::power::{ApplyPowerOptions, PowerProfile};
 use acer_core::sysfs::MockSysfs;
 use acer_core::AcerController;
@@ -219,6 +221,15 @@ pub enum RgbCommand {
     Effect {
         /// Effect name (static, breath, pulse, cycle, thermal)
         effect: String,
+
+        /// Animation speed (slow, medium, fast) for Pulse/Cycle
+        #[arg(long)]
+        speed: Option<String>,
+    },
+    /// Set keyboard animation speed (slow, medium, fast)
+    Speed {
+        /// Speed preset (slow, medium/normal, fast)
+        speed: String,
     },
     /// Set keyboard backlight idle timeout (<5..65535|off|0>)
     Timeout {
@@ -563,16 +574,43 @@ pub fn build_action(cmd: &Command) -> Result<CliAction> {
                 command_name: "rgb breath".into(),
                 summary: "KBType=6 15-color breathing effect".into(),
             }),
-            Some(RgbCommand::Effect { effect }) => {
+            Some(RgbCommand::Effect { effect, speed }) => {
                 let eff = KeyboardEffect::from_name(effect).ok_or_else(|| {
                     AcerError::Validation(format!(
                         "unknown keyboard effect '{effect}' (use static, breath, pulse, cycle, thermal)"
                     ))
                 })?;
+                let spd = match speed {
+                    Some(raw) => Some(EffectSpeed::from_name(raw).ok_or_else(|| {
+                        AcerError::Validation(format!(
+                            "unknown animation speed '{raw}' (use slow, medium, fast)"
+                        ))
+                    })?),
+                    None => None,
+                };
+                let summary = match spd {
+                    Some(s) => format!("effect={}, speed={}", eff.cli_name(), s.cli_name()),
+                    None => format!("effect={}", eff.cli_name()),
+                };
                 Ok(CliAction::Ipc {
-                    request: IpcRequest::SetKeyboardEffect { effect: eff },
+                    request: IpcRequest::SetKeyboardEffect {
+                        effect: eff,
+                        speed: spd,
+                    },
                     command_name: "rgb effect".into(),
-                    summary: format!("effect={}", eff.cli_name()),
+                    summary,
+                })
+            }
+            Some(RgbCommand::Speed { speed }) => {
+                let spd = EffectSpeed::from_name(speed).ok_or_else(|| {
+                    AcerError::Validation(format!(
+                        "unknown animation speed '{speed}' (use slow, medium, fast)"
+                    ))
+                })?;
+                Ok(CliAction::Ipc {
+                    request: IpcRequest::SetKeyboardEffectSpeed { speed: spd },
+                    command_name: "rgb speed".into(),
+                    summary: format!("speed={}", spd.cli_name()),
                 })
             }
             Some(RgbCommand::Timeout { value }) => {
@@ -801,7 +839,13 @@ fn apply_ipc_on_mock(
         IpcRequest::SetBrightness { level } => ctrl.set_brightness(*level)?,
         IpcRequest::SetRgbColor { color, cc_scale } => ctrl.set_rgb_color(*color, *cc_scale)?,
         IpcRequest::SetRgbBreath => ctrl.set_rgb_breath()?,
-        IpcRequest::SetKeyboardEffect { effect } => ctrl.set_keyboard_effect(*effect)?,
+        IpcRequest::SetKeyboardEffect { effect, speed } => {
+            if let Some(s) = speed {
+                ctrl.set_keyboard_effect_speed(*s)?;
+            }
+            ctrl.set_keyboard_effect(*effect)?;
+        }
+        IpcRequest::SetKeyboardEffectSpeed { speed } => ctrl.set_keyboard_effect_speed(*speed)?,
         IpcRequest::SetKeyboardTimeout { secs } => ctrl.set_keyboard_timeout(*secs)?,
         IpcRequest::SetFlexiCharger {
             enabled,

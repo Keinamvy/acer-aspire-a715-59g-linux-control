@@ -112,15 +112,92 @@ impl KeyboardEffect {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectSpeed {
+    Slow,
+    #[default]
+    Medium,
+    Fast,
+}
+
+impl EffectSpeed {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Slow => "Slow",
+            Self::Medium => "Normal",
+            Self::Fast => "Fast",
+        }
+    }
+
+    pub fn cli_name(self) -> &'static str {
+        match self {
+            Self::Slow => "slow",
+            Self::Medium => "medium",
+            Self::Fast => "fast",
+        }
+    }
+
+    pub fn cycle_ms(self) -> u32 {
+        match self {
+            Self::Slow => 5600,
+            Self::Medium => 3000,
+            Self::Fast => 1400,
+        }
+    }
+
+    pub fn cycle_secs(self) -> f64 {
+        f64::from(self.cycle_ms()) / 1000.0
+    }
+
+    pub fn from_name(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "slow" => Some(Self::Slow),
+            "medium" | "med" | "normal" => Some(Self::Medium),
+            "fast" | "high" => Some(Self::Fast),
+            _ => None,
+        }
+    }
+}
+
 /// Smooth single-color breathing curve using the selected base RGB (`phase` in `0.0..=1.0`).
+/// Starts at peak (`1.0`) when `phase == 0.5` so transitioning from Static -> Pulse has zero jump.
 pub fn pulse_frame_color(base: RgbColor, phase: f64) -> RgbColor {
     let p = phase.rem_euclid(1.0);
     let wave = 0.5 - 0.5 * (p * std::f64::consts::TAU).cos();
-    let scale = 0.12 + 0.88 * wave;
+    let scale = 0.18 + 0.82 * wave.powf(1.35);
     RgbColor {
         r: ((base.r as f64) * scale).round().clamp(0.0, 255.0) as u8,
         g: ((base.g as f64) * scale).round().clamp(0.0, 255.0) as u8,
         b: ((base.b as f64) * scale).round().clamp(0.0, 255.0) as u8,
+    }
+}
+
+/// Computes an initial continuous phase so toggling from Static -> Pulse or Cycle
+/// starts directly from the current keyboard color without an abrupt brightness/hue jump.
+pub fn initial_phase_for_color(effect: KeyboardEffect, color: RgbColor) -> f64 {
+    match effect {
+        KeyboardEffect::Pulse => 0.5,
+        KeyboardEffect::Cycle => {
+            let r = f64::from(color.r) / 255.0;
+            let g = f64::from(color.g) / 255.0;
+            let b = f64::from(color.b) / 255.0;
+            let max = r.max(g).max(b);
+            let min = r.min(g).min(b);
+            let delta = max - min;
+            if max <= 0.0 || delta / max < 0.15 {
+                return 0.0;
+            }
+            let h = if (max - r).abs() < f64::EPSILON {
+                ((g - b) / delta).rem_euclid(6.0)
+            } else if (max - g).abs() < f64::EPSILON {
+                (b - r) / delta + 2.0
+            } else {
+                (r - g) / delta + 4.0
+            };
+            (h / 6.0).rem_euclid(1.0)
+        }
+        _ => 0.0,
     }
 }
 
@@ -182,6 +259,8 @@ pub struct KeyboardState {
     pub color: RgbColor,
     pub cc_scale: bool,
     pub effect: KeyboardEffect,
+    #[serde(default)]
+    pub effect_speed: EffectSpeed,
     pub timeout_secs: u16, // 0 = disabled
 }
 
@@ -192,6 +271,7 @@ impl Default for KeyboardState {
             color: RgbColor { r: 0, g: 255, b: 200 },
             cc_scale: false,
             effect: KeyboardEffect::Static,
+            effect_speed: EffectSpeed::Medium,
             timeout_secs: 30,
         }
     }

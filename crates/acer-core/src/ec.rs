@@ -367,11 +367,11 @@ impl<T: EcTransport> EcClient<T> {
         if !self.transport.is_live_ec() {
             return Ok(());
         }
-        for _ in 0..100 {
+        for _ in 0..400 {
             if self.transport.read_byte(EC_MAILBOX_FCMD)? == 0 {
                 return Ok(());
             }
-            thread::sleep(Duration::from_millis(5));
+            thread::sleep(Duration::from_micros(500));
         }
         Err(AcerError::MailboxTimeout { cmd })
     }

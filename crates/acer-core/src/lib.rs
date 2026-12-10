@@ -24,8 +24,9 @@ use fan::{
 };
 use ipc::{FullStatus, TelemetrySnapshot};
 use keyboard::{
-    cycle_frame_color, pulse_frame_color, set_brightness, set_idle_timeout, set_rgb_breath,
-    set_rgb_static, thermal_frame_color, KeyboardEffect, RgbColor,
+    cycle_frame_color, initial_phase_for_color, pulse_frame_color, set_brightness,
+    set_idle_timeout, set_rgb_breath, set_rgb_static, thermal_frame_color, EffectSpeed,
+    KeyboardEffect, RgbColor,
 };
 use peripherals::{
     read_peripherals_status, set_fn_lock, set_fn_swap, set_touchpad, set_wake_on_lid, set_webcam,
@@ -152,6 +153,7 @@ impl<E: EcTransport, S: SysfsTransport> AcerController<E, S> {
     }
 
     pub fn set_keyboard_effect(&mut self, effect: KeyboardEffect) -> Result<()> {
+        let initial_phase = initial_phase_for_color(effect, self.config.keyboard.color);
         match effect {
             KeyboardEffect::Static => {
                 set_rgb_static(
@@ -164,11 +166,11 @@ impl<E: EcTransport, S: SysfsTransport> AcerController<E, S> {
                 set_rgb_breath(&mut self.ec)?;
             }
             KeyboardEffect::Pulse => {
-                let frame = pulse_frame_color(self.config.keyboard.color, 0.5);
+                let frame = pulse_frame_color(self.config.keyboard.color, initial_phase);
                 set_rgb_static(&mut self.ec, frame, self.config.keyboard.cc_scale)?;
             }
             KeyboardEffect::Cycle => {
-                let frame = cycle_frame_color(0.0);
+                let frame = cycle_frame_color(initial_phase);
                 set_rgb_static(&mut self.ec, frame, self.config.keyboard.cc_scale)?;
             }
             KeyboardEffect::Thermal => {
@@ -179,6 +181,11 @@ impl<E: EcTransport, S: SysfsTransport> AcerController<E, S> {
             }
         }
         self.config.keyboard.effect = effect;
+        Ok(())
+    }
+
+    pub fn set_keyboard_effect_speed(&mut self, speed: EffectSpeed) -> Result<()> {
+        self.config.keyboard.effect_speed = speed;
         Ok(())
     }
 

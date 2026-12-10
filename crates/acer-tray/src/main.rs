@@ -13,7 +13,7 @@ use acer_core::fan::FanMode;
 use acer_core::ipc::{
     IpcRequest, IpcResponse, PeripheralTarget, SyncIpcClient, TelemetrySnapshot, DEFAULT_SOCKET_PATH,
 };
-use acer_core::keyboard::KeyboardEffect;
+use acer_core::keyboard::{EffectSpeed, KeyboardEffect};
 use acer_core::power::PowerProfile;
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{CheckmarkItem, MenuItem, RadioGroup, RadioItem, StandardItem, SubMenu};
@@ -47,6 +47,12 @@ const KEYBOARD_EFFECTS: [(KeyboardEffect, &str); 5] = [
     (KeyboardEffect::Pulse, "Pulse (Active Color)"),
     (KeyboardEffect::Cycle, "Spectrum Cycle"),
     (KeyboardEffect::Thermal, "Thermal Reactive"),
+];
+
+const KEYBOARD_SPEEDS: [(EffectSpeed, &str); 3] = [
+    (EffectSpeed::Slow, "Speed: Slow"),
+    (EffectSpeed::Medium, "Speed: Normal"),
+    (EffectSpeed::Fast, "Speed: Fast"),
 ];
 
 enum CliAction {
@@ -251,6 +257,19 @@ impl AcerTray {
             })
             .collect();
 
+        let selected_speed = snap
+            .as_ref()
+            .and_then(|s| KEYBOARD_SPEEDS.iter().position(|(sp, _)| *sp == s.keyboard.effect_speed))
+            .unwrap_or(1);
+
+        let speed_options: Vec<RadioItem> = KEYBOARD_SPEEDS
+            .iter()
+            .map(|(_, label)| RadioItem {
+                label: (*label).into(),
+                ..Default::default()
+            })
+            .collect();
+
         let clamshell_checked = snap.as_ref().is_some_and(|s| s.clamshell_mode);
 
         vec![
@@ -294,18 +313,34 @@ impl AcerTray {
             .into(),
             SubMenu {
                 label: "Keyboard Animation".into(),
-                submenu: vec![RadioGroup {
-                    selected: selected_effect,
-                    select: Box::new(|tray: &mut Self, idx: usize| {
-                        if let Some((effect, _)) = KEYBOARD_EFFECTS.get(idx) {
-                            tray.send_cmd(TrayCommand::Ipc(IpcRequest::SetKeyboardEffect {
-                                effect: *effect,
-                            }));
-                        }
-                    }),
-                    options: effect_options,
-                }
-                .into()],
+                submenu: vec![
+                    RadioGroup {
+                        selected: selected_effect,
+                        select: Box::new(|tray: &mut Self, idx: usize| {
+                            if let Some((effect, _)) = KEYBOARD_EFFECTS.get(idx) {
+                                tray.send_cmd(TrayCommand::Ipc(IpcRequest::SetKeyboardEffect {
+                                    effect: *effect,
+                                    speed: None,
+                                }));
+                            }
+                        }),
+                        options: effect_options,
+                    }
+                    .into(),
+                    MenuItem::Separator,
+                    RadioGroup {
+                        selected: selected_speed,
+                        select: Box::new(|tray: &mut Self, idx: usize| {
+                            if let Some((speed, _)) = KEYBOARD_SPEEDS.get(idx) {
+                                tray.send_cmd(TrayCommand::Ipc(IpcRequest::SetKeyboardEffectSpeed {
+                                    speed: *speed,
+                                }));
+                            }
+                        }),
+                        options: speed_options,
+                    }
+                    .into(),
+                ],
                 ..Default::default()
             }
             .into(),
@@ -1188,7 +1223,7 @@ mod tests {
         match &items[4] {
             MenuItem::SubMenu(sub) => {
                 assert_eq!(sub.label, "Keyboard Animation");
-                assert_eq!(sub.submenu.len(), 1);
+                assert_eq!(sub.submenu.len(), 3);
                 match &sub.submenu[0] {
                     MenuItem::RadioGroup(rg) => {
                         assert_eq!(rg.selected, 0);
@@ -1196,7 +1231,8 @@ mod tests {
                         assert!(matches!(
                             cmd_rx.try_recv().unwrap(),
                             TrayCommand::Ipc(IpcRequest::SetKeyboardEffect {
-                                effect: KeyboardEffect::Cycle
+                                effect: KeyboardEffect::Cycle,
+                                speed: None,
                             })
                         ));
                     }

@@ -285,14 +285,15 @@ pub fn format_keyboard_lines(k: &KeyboardState) -> String {
     );
     let _ = writeln!(
         out,
-        "  {:<16}: rgb({}, {}, {}){} | cc_scale={} | effect={}",
+        "  {:<16}: rgb({}, {}, {}){} | cc_scale={} | effect={} ({})",
         "RGB Lighting",
         k.color.r,
         k.color.g,
         k.color.b,
         preset,
         on_off(k.cc_scale),
-        effect_str
+        effect_str,
+        k.effect_speed.cli_name()
     );
     let _ = writeln!(out, "  {:<16}: {timeout_str}", "Idle Timeout");
     out
