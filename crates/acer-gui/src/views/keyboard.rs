@@ -516,7 +516,8 @@ impl KeyboardView {
                     st.effect = eff;
                     st.clone()
                 };
-                v.apply_preview_and_badges(&next_kb, v.preview_state.borrow().max_temp_c, true);
+                let max_temp = v.preview_state.borrow().max_temp_c;
+                v.apply_preview_and_badges(&next_kb, max_temp, true);
                 b.send(BackendCommand::SetKeyboardEffect(eff));
             });
         }
@@ -537,7 +538,8 @@ impl KeyboardView {
                     st.effect_speed = spd;
                     st.clone()
                 };
-                v.apply_preview_and_badges(&next_kb, v.preview_state.borrow().max_temp_c, false);
+                let max_temp = v.preview_state.borrow().max_temp_c;
+                v.apply_preview_and_badges(&next_kb, max_temp, false);
                 b.send(BackendCommand::SetKeyboardEffectSpeed(spd));
             });
         }
