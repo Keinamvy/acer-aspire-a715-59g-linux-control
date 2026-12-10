@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/acer-core",
+    "crates/acer-daemon",
+    "crates/acer-cli",
+    "crates/acer-tray",
+    "crates/acer-gui",
+]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+acer-core = { path = "crates/acer-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+nix = { version = "0.32", features = ["fs", "socket", "user"] }
+ksni = { version = "0.3", features = ["blocking"] }
+gtk4 = { version = "0.11", package = "gtk4", features = ["v4_14"] }
+libadwaita = { version = "0.9", package = "libadwaita", features = ["v1_6"] }

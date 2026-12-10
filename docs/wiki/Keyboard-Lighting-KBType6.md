@@ -24,7 +24,7 @@ On the Acer Aspire A715-59G (`KBTY / KBTP == 6` in XRAM `0x038B`), the keyboard 
 
 ## Single-Zone RGB, Breath & Idle Timeout (`rgb.sh`)
 
-- **Static Color (`ECMD 0xCA` sub `0x03`):** writes `0xF9=0x03`, `0xFA=R`, `0xFB=G`, `0xFC=B`, `0xFD=0x00`.
+- **Static Color (`ECMD 0xCA` sub `0x03`):** writes `0xF9=0x03`, `0xFA=B`, `0xFB=R`, `0xFC=G`, `0xFD=0x00` (hardware-verified BRG byte order).
   - Pass `--cc-scale` to apply Control Center `FnKey` / `CC40` half-range scaling (`// 2`).
 - **15-Color Breathing (`ECMD 0xCA` sub `0x0F`):** activates firmware 15-color breathing animation.
 - **Idle Timeout (`ECMD 0xD4`):** automatically turns off keyboard backlight after `5..65535` seconds of inactivity (or `off` / `0` to disable timeout).

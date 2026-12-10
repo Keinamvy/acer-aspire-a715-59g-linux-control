@@ -5,8 +5,7 @@ Wants=systemd-modules-load.service
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/acer-aspire-a715-59g-linux-control
-ExecStart=/usr/bin/python3 /opt/acer-aspire-a715-59g-linux-control/daemon.py --boot-init --socket /run/acer-a715-59g-control.sock
+ExecStart=/usr/local/bin/acer-daemon --boot-init
 Restart=on-failure
 RestartSec=3
 StandardOutput=journal

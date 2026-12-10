@@ -12,11 +12,11 @@ Verified against BIOS `V1.16` `DSDT.dsl` (`APPM` / `OGNS`):
 |---|---|---|---|---|
 | **Quiet** (`quiet`) | `0x02` | `15W` / `30W` | `Silent-Auto` (`0xD7=0x80`, `EC[0xDC]=0x1A`) | Active (`power/control=on`), `25W` (`nvidia-smi -pl 25`) |
 | **Power Saving** (`powersaving`) | `0x03` | `15W` / `30W` | `Auto Eco` (`0xD7=0x02`, `EC[0xDC]=0x1A`) | RTD3 `D3cold` (`nvidia-smi -pm 0` + `power/control=auto` on `.0`/`.1`) |
-| **Entertainment** (`entertainment`) | `0x00` | `45W` / `115W` | `Auto` (`0xD7=0x02`, `EC[0xDC]=0x03`) | Active (`power/control=on`), `60W` (`nvidia-smi -pl 60`) |
-| **Performance** (`performance`) | `0x01` | `90W` / `115W` | `Perf-Auto` (`0xD7=0x08`, `EC[0xDC]=0x03`) | Active (`power/control=on`), `75W` (`nvidia-smi -pl 75`) |
+| **Entertainment** (`entertainment`) | `0x00` | `45W` / `115W` | `Auto` (`0xD7=0x02`, `EC[0xDC]=0x03`) | Active (`power/control=on`), **`75W`** (`nvidia-smi -pl 75`) |
+| **Performance** (`performance`) | `0x01` | `60W` / `115W` (`60W` max) | `Perf-Auto` (`0xD7=0x08`, `EC[0xDC]=0x03`) | Active (`power/control=on`), **`60W`** locked (`<=60W` max; 135W brick budget) |
 
 > [!NOTE]
-> `Turbo` (`0x04` / `0x42`) is **not** implemented on Board `RTH` and is excluded from the suite.
+> Because the AC adapter is **135W max**, full **75W dGPU** draw is only enabled in **Entertainment** (`45W CPU + 75W GPU = 120W`). **Performance** caps CPU PL1 at **`60W` max** (avoiding 90W thermal throttling) and locks GPU power at **`60W`** (`60W + 60W = 120W <= 135W`). `Turbo` (`0x04` / `0x42`) is **not** implemented on Board `RTH` and is excluded from the suite.
 
 ---
 

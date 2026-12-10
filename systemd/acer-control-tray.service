@@ -5,9 +5,8 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/acer-aspire-a715-59g-linux-control
-PassEnvironment=DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS QT_QPA_PLATFORM
-ExecStart=/usr/bin/python3 /opt/acer-aspire-a715-59g-linux-control/tray.py
+PassEnvironment=DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+ExecStart=/usr/local/bin/acer-tray
 Restart=on-failure
 RestartSec=3
 StandardOutput=journal

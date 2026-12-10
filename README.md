@@ -1,39 +1,50 @@
-# Acer-Aspire-A715-59G-Control
+# Acer-Aspire-A715-59G-Control (`v2-rust`)
 
-Reverse-engineered Linux bash control scripts, privileged root daemon, system tray indicator, and native GTK3 Control Center GUI for the **Acer Aspire A715-59G** (Board `RTH`, BIOS `V1.16`, Clevo Control Center 3.0 `v7.039` platform), modeled after the `Acer-Aspire-A715-79G-KeyBoard` project.
+Native Rust (`gtk4-rs` + `libadwaita`, `ksni` tray, root `tokio` daemon, and unified `acerctl` CLI) control suite for the **Acer Aspire A715-59G** (Board `RTH`, BIOS `V1.16`, Clevo Control Center 3.0 `v7.039` platform).
 
-The entire suite operates **100% WMI-free** with **zero runtime WMI (`acer_rth_wmi`) or `acpi_call` dependency**: all EC reads/writes go directly through `/sys/kernel/debug/ec/ec0/io` (`ec_sys` using registers and mailbox commands verified from BIOS DSDT `EC81` / `RAM` / `RAM3` / `ECMD`: `0xEB`, `0xD8`, `0xD7`, `0xD9`, `0xE7`, `0xCB`, `0xB1`/`0xB2`, `0xB8`, `0xCA`, `0xD4`, `0x03`, `0xE2`, `0xEC`), paired with standard Linux sysfs (`intel-rapl:0`, `intel-rapl-mmio:0`, `nvidia-smi`, and PCI Runtime PM `/sys/bus/pci/devices/0000:01:00.0/power/control`).
+The entire suite operates **100% WMI-free** with **zero runtime WMI (`acer_rth_wmi`) or `acpi_call` dependency**: all EC reads/writes go directly through `/sys/kernel/debug/ec/ec0/io` (`ec_sys` via `pread`/`pwrite` using registers and mailbox commands verified from BIOS DSDT `EC81` / `RAM` / `RAM3` / `ECMD`: `0xEB`, `0xD8`, `0xD7`, `0xD9`, `0xE7`, `0xCB`, `0xB1`/`0xB2`, `0xB8`, `0xCA`, `0xD4`, `0x03`, `0xE2`, `0xEC`), paired with standard Linux sysfs (`intel-rapl:0`, `intel-rapl-mmio:0`, `nvidia-smi`, and PCI Runtime PM `/sys/bus/pci/devices/0000:01:00.0/power/control`).
 
-> [!NOTE]
-> Any archival ACPI/WMI reverse-engineering helper (`acer_rth_wmi`) is **completely unused** by this suite. Do not compile or load `acer_rth_wmi` to run `acer-aspire-a715-59g-linux-control`.
-
-> [!WARNING]
-> These scripts read and write directly to Embedded Controller (EC) RAM (`/sys/kernel/debug/ec/ec0/io`). Incorrect writes can cause unexpected hardware behavior.
+> [!IMPORTANT]
+> **135W AC Brick Power Budget:** Full **75W dGPU** draw (`nvidia-smi -pl 75`) is **only** enabled in **Entertainment** (`45W CPU + 75W GPU = 120W`). **Performance** caps CPU PL1 at **`60W` max** (`60W / 115W` to avoid severe thermal throttling) and locks GPU power at **`60W`** (`60W + 60W = 120W <= 135W`).
 
 ---
 
-## Files
+## Workspace Crates
 
-| File | Purpose |
-|---|---|
-| [gui.py](gui.py) | Native GTK3 (`Gtk 3.0`) 5-tab Control Center GUI, status parsers, interactive SVG fan curve editor, daemon socket client (`Apply Config` / `Auto-apply`, config persistence & legacy-daemon fallback), and `--worker` JSON IPC helper |
-| [gui.sh](gui.sh) | Launcher wrapper (`exec /usr/bin/python3 "$SCRIPT_DIR/gui.py" "$@"`) |
-| [acer-a715-59g-control.desktop](acer-a715-59g-control.desktop) | Desktop entry (`Categories=Settings;HardwareSettings;`) pointing to `gui.sh` |
-| [config_store.py](config_store.py) | Unified persistent config store (`~/.config/acer-a715-59g-control/config.json`, schema v1), legacy cache seeder, `flock` atomic recorder, deterministic boot/launch action planner, `--show`/`--plan`/`--self-test` |
-| [daemon.py](daemon.py) | Privileged root EC daemon (`--boot-init` `ec_sys` loader & `config.json` restorer, `--config`, AF_UNIX `/run/acer-a715-59g-control.sock` IPC server with `SO_PEERCRED`, `EC_EXEC_LOCK`, `get_config`/`set_config`/`apply_config`, and `--self-test`) |
-| [tray.py](tray.py) | PyQt5 `QSystemTrayIcon` indicator & quick-control menu (`org.kde.StatusNotifierWatcher` / `com.canonical.dbusmenu`) with live telemetry badge, `Auto-Apply Config on Launch` / `Reapply Saved Config`, `--config`/`--no-auto-apply`, and `fcntl.flock` single-instance lock |
-| [service.sh](service.sh) | Lifecycle & installer script for user tray service, autostart/desktop entries, and root daemon systemd unit (`install` renders `--config` into unit, `install-user`, `status` incl. config check, `start`, `stop`, `restart`, `tray`, `uninstall`, `--dry-run`) |
-| [acer-a715-59g-daemon.service](acer-a715-59g-daemon.service) | Root `systemd` service unit running `daemon.py --boot-init` on `/run/acer-a715-59g-control.sock` (`service.sh install` renders `--uid`, `--gid`, `--cache-dir`, and `--config`) |
-| [acer-a715-59g-tray.service](acer-a715-59g-tray.service) | User `systemd` unit (`~/.config/systemd/user/`) running `tray.py` under `graphical-session.target` |
-| [acer-a715-59g-tray.desktop](acer-a715-59g-tray.desktop) | XDG autostart desktop entry (`~/.config/autostart/`) launching `tray.py` |
-| [power_profile.sh](power_profile.sh) | 100% WMI-free 4-profile controller (`0xEB` `APRD=1` + `0xD8` `0x00..0x03`), read-only EC PECI telemetry (`0xF0..0xF4`), static OEM PL1/PL2 RAPL sync (`intel-rapl:0` / `intel-rapl-mmio:0` + `--pl1`/`--pl2`), and dGPU `nvidia-smi -pl` + PCI Runtime PM (`D3cold` in Power Saving) |
-| [fan.sh](fan.sh) | EC thermal telemetry, CPU/GPU fan duty/RPM (`0xCE..0xD3`), fan modes (`0xD7` incl. `0x80` `Silent-Auto` / `0x02` `EC[0xDC]=0x1A` `Eco Policy`, `0xD9` reset), offset (`0xE7`), 4-node CPU/GPU curves (`0xB1`/`0xB2` XRAM `0x038C..0x03A7`), `--dump-xram`/`--scan-xram` diagnostics, and D3cold-safe GPU status |
-| [brightness.sh](brightness.sh) | Keyboard backlight brightness (`0xCA` subcommand `0x06`, write-only on Single-Zone `KBType=6` (`RGB15Color`) with local state cache) |
-| [rgb.sh](rgb.sh) | Single-Zone `KBType=6` (`RGB15Color`) RGB color (`0xCA` sub `0x03`, `0xF9=0x03`), `--cc-scale`, breath (`0xCA` sub `0x0F`), and idle timeout (`0xD4`) |
-| [battery.sh](battery.sh) | Battery telemetry (`0x10`, `0x38..0x39`, `0x94..0x95`) and Direct EC FlexiCharger (`0xCB` write / `ECMD 0xB1` XRAM `0x06D0..0x06D2` live readback + residual `0xF8..0xFB` snapshot check, zero local cache, zero WMI) |
-| [peripherals.sh](peripherals.sh) | Webcam (`0xB8` `0xA1`), Trackpad (`ELAN0412` + `0xB8` `0xA5`), Lid State/Wake (`EC[0x03]` `LSTE`/`LWKE` + `PNP0C0D:00`), Clamshell Lid-Close Inhibit (`systemd-inhibit`), and Keyboard Locks (`EC[0xE2]`, `EC[0xEC]`) |
-| [README.md](README.md) | Hardware register map, GUI/daemon/tray architecture, and CLI usage guide |
-| [docs/wiki/](docs/wiki/Home.md) | Complete multi-page documentation ready for the GitHub Wiki |
+| Crate / Path | Binary | Purpose |
+|---|---|---|
+| [`crates/acer-core`](crates/acer-core) | *(lib)* | Direct `ec_sys` `pread`/`pwrite` & mailbox protocol, 135W brick enforcement, fan curve math, FlexiCharger, KBType=6 RGB, peripherals, TOML config, IPC schema & `MockEcTransport` |
+| [`crates/acer-daemon`](crates/acer-daemon) | `acer-daemon` | Root systemd daemon owning `ec_sys`, atomic `/etc/acer-control/config.toml`, `systemd-inhibit` clamshell lock, `--boot-init`, and `/run/acer-control.sock` telemetry streaming |
+| [`crates/acer-cli`](crates/acer-cli) | `acerctl` | Unified CLI (`status`, `power`, `fan`, `rgb`, `brightness`, `battery`, `peripherals`, `xram`, `install`, `uninstall`, `--dry-run`, `--json`) |
+| [`crates/acer-tray`](crates/acer-tray) | `acer-tray` | Lightweight native StatusNotifierItem tray (`ksni`) subscribing to live daemon telemetry |
+| [`crates/acer-gui`](crates/acer-gui) | `acer-gui` | Minimal-text smoked-glass native **GTK4 + libadwaita** control center (exits cleanly on close, `--demo` mock preview) |
+
+---
+
+## Quick Build, Test & Install
+
+```bash
+# Run unit & socket integration tests across the entire workspace
+cargo test --workspace
+
+# Build release binaries (target/release/{acer-daemon,acerctl,acer-tray,acer-gui})
+cargo build --release --workspace
+
+# Launch UI standalone preview without root/daemon
+./target/release/acer-gui --demo
+
+# Preview or install binaries + systemd units + desktop launcher
+./target/release/acerctl --dry-run install
+sudo ./target/release/acerctl install
+```
+
+---
+
+## Legacy Hardware Documentation Reference (Kept on `main` & `docs/wiki/`)
+
+- See [docs/wiki/Home.md](docs/wiki/Home.md) and [docs/superpowers/specs/2026-12-11-acer-control-rewrite-design.md](docs/superpowers/specs/2026-12-11-acer-control-rewrite-design.md) for the complete register reference and architecture spec.
+
+---
 
 ---
 
@@ -297,8 +308,8 @@ Confirmed against Aspire A715-59G BIOS `V1.16` `DSDT.dsl` / `SSDT1.dsl` / `SSDT1
     |---|---|---|---|---|
     | `quiet` | `0x02` | EC `Silent-Auto` (`0xD7=0x80`, `EC[0xD9]=0x88`, `EC[0xDC]=0x1A`; read-only `0x038C`/`0x039A` curve shown in app, Tab 2/Tray Locked) | `15W / 30W` | `power-saver` / **`25W` Quiet dGPU** (`nvidia-smi -pl 25`, `0000:01:00.0/power/control = on`) |
     | `powersaving` | `0x03` | EC `Eco Policy` (`0xD7=0x02`, `EC[0xD9]=0x8C`, `EC[0xDC]=0x1A`; read-only `0x038C`/`0x039A` curve shown in app, Tab 2/Tray Locked) | `15W / 30W` | `power-saver` / **dGPU Disabled / RTD3 `D3cold`** (`nvidia-smi -pm 0`, `power/control = auto` on `0000:01:00.{0,1}`; polling skipped when `suspended`/missing) |
-    | `entertainment` | `0x00` | Balanced (`Auto 0x02`, `Max 0x10`, `Custom 0x04`) | `45W / 115W` | `balanced` / **`60W` dGPU** (`nvidia-smi -pl 60`, `power/control = on`) |
-    | `performance` | `0x01` | Perf-Auto (`0x08` under `Auto`), `Max 0x10`, `Custom 0x04` | `90W / 115W` | `performance` / **`75W` dGPU** (`nvidia-smi -pl 75`, `power/control = on`) |
+    | `entertainment` | `0x00` | Balanced (`Auto 0x02`, `Max 0x10`, `Custom 0x04`) | `45W / 115W` | `balanced` / **`75W` dGPU** (`nvidia-smi -pl 75`, `power/control = on`) |
+    | `performance` | `0x01` | Perf-Auto (`0x08` under `Auto`), `Max 0x10`, `Custom 0x04` | `60W / 115W` (`60W` PL1 max) | `performance` / **`60W` dGPU** (`nvidia-smi -pl 60`, `power/control = on`) |
 
 ---
 

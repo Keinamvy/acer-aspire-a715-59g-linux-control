@@ -1,0 +1,397 @@
+/* Acer Aspire A715-59G Control Center — Smoked Glass & Precision Telemetry */
+
+window.smoked-window {
+    background-color: rgba(13, 16, 22, 0.88);
+    background-image:
+        radial-gradient(circle at 18% 12%, rgba(45, 212, 191, 0.06), transparent 48%),
+        radial-gradient(circle at 86% 84%, rgba(96, 165, 250, 0.05), transparent 52%);
+    color: #E6EDF6;
+}
+
+.sidebar-pane {
+    background-color: rgba(16, 20, 28, 0.78);
+    border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.content-header {
+    background-color: transparent;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.brand-title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #F3F7FC;
+}
+
+.view-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #F3F7FC;
+}
+
+.section-label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: #8D99AE;
+}
+
+.dim-label {
+    color: #8D99AE;
+    font-size: 12px;
+}
+
+.tabular-nums {
+    font-variant-numeric: tabular-nums;
+}
+
+.metric-large {
+    font-size: 26px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #F3F7FC;
+}
+
+.metric-medium {
+    font-size: 16px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #E6EDF6;
+}
+
+.metric-small {
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: #9AA6BA;
+}
+
+/* Sidebar navigation */
+list.nav-list {
+    background-color: transparent;
+    padding: 6px 8px;
+}
+
+list.nav-list row {
+    border-radius: 10px;
+    margin-bottom: 4px;
+    padding: 8px 10px;
+    color: #A7B3C6;
+    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+list.nav-list row:hover {
+    background-color: rgba(255, 255, 255, 0.05);
+    color: #F3F7FC;
+}
+
+list.nav-list row:selected {
+    background-color: rgba(255, 255, 255, 0.10);
+    color: #FFFFFF;
+}
+
+/* Frosted surfaces */
+.frosted-card {
+    background-color: rgba(24, 29, 38, 0.72);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.0) 42%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 14px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sidebar-telemetry {
+    background-color: rgba(24, 29, 38, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+
+/* Status & wattage pills */
+.pill {
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background-color: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    color: #C9D4E3;
+    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pill-live {
+    background-color: rgba(45, 212, 191, 0.14);
+    border-color: rgba(45, 212, 191, 0.38);
+    color: #5EEAD4;
+}
+
+.pill-demo {
+    background-color: rgba(96, 165, 250, 0.15);
+    border-color: rgba(96, 165, 250, 0.40);
+    color: #93C5FD;
+}
+
+.pill-warn {
+    background-color: rgba(249, 115, 22, 0.16);
+    border-color: rgba(249, 115, 22, 0.42);
+    color: #FDBA74;
+}
+
+.pill-locked {
+    background-color: rgba(249, 115, 22, 0.14);
+    border-color: rgba(249, 115, 22, 0.38);
+    color: #FDBA74;
+}
+
+.pill-offline {
+    background-color: rgba(248, 113, 113, 0.14);
+    border-color: rgba(248, 113, 113, 0.36);
+    color: #FCA5A5;
+}
+
+.status-dot {
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 999px;
+    background-color: #2DD4BF;
+    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.status-dot.accent-entertainment { background-color: #2DD4BF; }
+.status-dot.accent-performance { background-color: #F97316; }
+.status-dot.accent-quiet { background-color: #34D399; }
+.status-dot.accent-powersaving { background-color: #60A5FA; }
+.status-dot.offline { background-color: #F87171; }
+
+/* Power Profile Cards */
+.profile-card {
+    background-color: rgba(24, 29, 38, 0.72);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.0) 45%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 14px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.profile-card:hover {
+    background-color: rgba(30, 36, 48, 0.84);
+    border-color: rgba(255, 255, 255, 0.15);
+}
+
+button.profile-hit {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+}
+
+button.profile-hit:hover,
+button.profile-hit:active {
+    background: transparent;
+}
+
+.profile-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #F3F7FC;
+}
+
+/* Active semantic glows */
+.profile-entertainment.active {
+    border-color: rgba(45, 212, 191, 0.65);
+    background-color: rgba(24, 34, 42, 0.82);
+    background-image: radial-gradient(circle at 22% 18%, rgba(45, 212, 191, 0.18), transparent 68%);
+    box-shadow: 0 10px 28px rgba(45, 212, 191, 0.16);
+}
+.profile-entertainment.active .watt-pill {
+    background-color: rgba(45, 212, 191, 0.16);
+    border-color: rgba(45, 212, 191, 0.45);
+    color: #5EEAD4;
+}
+
+.profile-performance.active {
+    border-color: rgba(249, 115, 22, 0.68);
+    background-color: rgba(34, 28, 28, 0.82);
+    background-image: radial-gradient(circle at 22% 18%, rgba(249, 115, 22, 0.18), transparent 68%);
+    box-shadow: 0 10px 28px rgba(249, 115, 22, 0.16);
+}
+.profile-performance.active .watt-pill {
+    background-color: rgba(249, 115, 22, 0.18);
+    border-color: rgba(249, 115, 22, 0.48);
+    color: #FDBA74;
+}
+
+.profile-quiet.active {
+    border-color: rgba(52, 211, 153, 0.65);
+    background-color: rgba(22, 34, 34, 0.82);
+    background-image: radial-gradient(circle at 22% 18%, rgba(52, 211, 153, 0.17), transparent 68%);
+    box-shadow: 0 10px 28px rgba(52, 211, 153, 0.14);
+}
+.profile-quiet.active .watt-pill {
+    background-color: rgba(52, 211, 153, 0.16);
+    border-color: rgba(52, 211, 153, 0.45);
+    color: #6EE7B7;
+}
+
+.profile-powersaving.active {
+    border-color: rgba(96, 165, 250, 0.65);
+    background-color: rgba(22, 30, 44, 0.82);
+    background-image: radial-gradient(circle at 22% 18%, rgba(96, 165, 250, 0.18), transparent 68%);
+    box-shadow: 0 10px 28px rgba(96, 165, 250, 0.16);
+}
+.profile-powersaving.active .watt-pill {
+    background-color: rgba(96, 165, 250, 0.17);
+    border-color: rgba(96, 165, 250, 0.45);
+    color: #93C5FD;
+}
+
+/* Segmented pills & buttons */
+.segmented-group {
+    background-color: rgba(15, 19, 26, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 3px;
+}
+
+.segmented-btn {
+    border-radius: 7px;
+    border: none;
+    background: transparent;
+    color: #9BA7BC;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 12px;
+    min-height: 28px;
+    box-shadow: none;
+    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.segmented-btn:hover {
+    color: #E6EDF6;
+    background-color: rgba(255, 255, 255, 0.05);
+}
+
+.segmented-btn:checked {
+    background-color: rgba(45, 212, 191, 0.18);
+    color: #5EEAD4;
+}
+
+.pill-button {
+    border-radius: 999px;
+    padding: 5px 14px;
+    min-height: 30px;
+    font-size: 12px;
+    font-weight: 600;
+    background-color: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    color: #E6EDF6;
+    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pill-button:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+.pill-button:checked,
+.pill-button.accent-primary {
+    background-color: rgba(45, 212, 191, 0.20);
+    border-color: rgba(45, 212, 191, 0.50);
+    color: #5EEAD4;
+}
+
+.pill-button.accent-primary:hover {
+    background-color: rgba(45, 212, 191, 0.28);
+}
+
+/* Telemetry progress bars */
+progressbar.telemetry-bar trough {
+    min-height: 7px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.07);
+}
+
+progressbar.telemetry-bar progress {
+    min-height: 7px;
+    border-radius: 999px;
+    background-color: #2DD4BF;
+    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+progressbar.telemetry-bar.accent-gpu progress {
+    background-color: #F97316;
+}
+
+progressbar.telemetry-bar.accent-battery progress {
+    background-color: #34D399;
+}
+
+progressbar.telemetry-bar.accent-brick progress {
+    background-color: #60A5FA;
+}
+
+/* Fan curve canvas container */
+.curve-frame {
+    background-color: rgba(12, 15, 21, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 6px;
+}
+
+/* Color swatches */
+button.color-swatch {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-radius: 999px;
+    border: 2px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.30);
+    transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button.color-swatch:hover {
+    border-color: rgba(255, 255, 255, 0.45);
+}
+
+button.color-swatch.selected {
+    border-color: #FFFFFF;
+    box-shadow: 0 0 12px rgba(255, 255, 255, 0.35);
+}
+
+/* Compact dropdown */
+dropdown.compact-dropdown button {
+    min-height: 26px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #E6EDF6;
+}
+
+/* PreferencesGroup dark smoked styling */
+preferencesgroup list.boxed-list {
+    background-color: rgba(24, 29, 38, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+}
+
+preferencesgroup list.boxed-list > row {
+    background-color: transparent;
+}

@@ -13,9 +13,9 @@ Verified against `DSDT.dsl` (`EC81`, `RAM`, `RAM2`, `RAM3`, `ECMD`, `OGNS`, `APP
 | `0x08` | `AC1_` | Secondary thermal sensor (`°C`) |
 | `0x0A` | `DPT1` | CPU VR temperature (`°C`) |
 | `0x0B` | `DPT2` | dGPU board temperature (`°C`) |
-| `0x10` | `BPC0` | Battery remaining capacity (`%`) |
-| `0x38..0x39` | `BPV0` | Battery voltage (LE16) |
-| `0x94..0x95` | `BPR0` | Battery current/rate |
+| `0x10` | `PSTAT` | Bit 0 (`0x01`): AC present; Bit 2 (`0x04`): BAT0 present |
+| `0x38..0x39` | `BRS0` | Battery remaining capacity `%` (LE16) |
+| `0x94..0x95` | `CYC0` | Battery cycle count (LE16) |
 | `0xCE` / `0xCF` | `DUT1` / `DUT2` | CPU / GPU fan duty raw (`0..255`) |
 | `0xD0..0xD1` / `0xD2..0xD3` | `RPM1` / `RPM2` | CPU / GPU fan tach (BE16; `RPM = 2156250 / raw`) |
 | `0xD9` | `AIRP` | EC thermal/profile state flags (`0x88` Quiet, `0x8C` Power Saving, `0x80` Entertainment, `0x84` Performance) |
