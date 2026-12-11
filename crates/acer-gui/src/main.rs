@@ -71,12 +71,12 @@ fn main() -> glib::ExitCode {
         let backend = Rc::new(spawn_backend(demo, socket.clone()));
         let main_win = Rc::new(MainWindow::new(app, backend.clone()));
 
-        // Poll backend events on the GTK main loop every 50ms (non-blocking try_recv).
+        // Poll backend events on the GTK main loop every 16ms (~60Hz, non-blocking try_recv).
         let backend_poll = backend.clone();
         let win_poll = main_win.clone();
-        let source_id = glib::timeout_add_local(Duration::from_millis(50), move || {
+        let source_id = glib::timeout_add_local(Duration::from_millis(16), move || {
             while let Ok(ev) = backend_poll.event_rx.try_recv() {
-                win_poll.handle_event(ev);
+                win_poll.handle_event(ev, &backend_poll);
             }
             glib::ControlFlow::Continue
         });

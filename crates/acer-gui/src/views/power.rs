@@ -139,6 +139,7 @@ impl PowerView {
         ];
 
         let mut cards = Vec::with_capacity(4);
+        let mut hits = Vec::with_capacity(4);
         for (profile, cls, icon_name, watt_text, col, row) in specs {
             let card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
             card.add_css_class("profile-card");
@@ -188,21 +189,35 @@ impl PowerView {
                 card.append(&hit);
             }
 
+            grid.attach(&card, col, row, 1, 1);
+            cards.push(ProfileCard {
+                profile,
+                container: card,
+            });
+            hits.push((profile, hit));
+        }
+
+        let cards_rc = Rc::new(cards);
+        for (profile, hit) in hits {
             let b = backend.clone();
             let perf_w = perf_gpu_watts.clone();
+            let cards_c = cards_rc.clone();
+            let active_prof = active_profile_ref.clone();
             hit.connect_clicked(move |_| {
+                *active_prof.borrow_mut() = Some(profile);
+                for c in cards_c.iter() {
+                    if c.profile == profile {
+                        c.container.add_css_class("active");
+                    } else {
+                        c.container.remove_css_class("active");
+                    }
+                }
                 let gpu_watts = if profile == PowerProfile::Performance {
                     Some(clamp_performance_gpu_watts(perf_w.get()))
                 } else {
                     None
                 };
                 b.send(BackendCommand::SetPowerProfile { profile, gpu_watts });
-            });
-
-            grid.attach(&card, col, row, 1, 1);
-            cards.push(ProfileCard {
-                profile,
-                container: card,
             });
         }
 
@@ -334,7 +349,7 @@ impl PowerView {
         // Keep active_profile_ref wired via update_power
         let view = Self {
             widget: root,
-            cards: Rc::new(cards),
+            cards: cards_rc,
             perf_dropdown,
             perf_gpu_watts,
             syncing_dropdown,

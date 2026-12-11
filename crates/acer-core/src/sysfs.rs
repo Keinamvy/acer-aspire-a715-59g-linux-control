@@ -1,8 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::error::{AcerError, Result};
+
+const NVIDIA_SMI_CACHE_TTL: Duration = Duration::from_millis(1100);
 
 pub const RAPL_MSR_DIR: &str = "/sys/class/powercap/intel-rapl/intel-rapl:0";
 pub const RAPL_MMIO_DIR: &str = "/sys/class/powercap/intel-rapl-mmio/intel-rapl-mmio:0";
@@ -35,11 +39,21 @@ pub trait SysfsTransport: Send {
 
 pub struct RealSysfs {
     pub dry_run: bool,
+    gpu_cache: Mutex<Option<(Instant, GpuSmiReading)>>,
 }
 
 impl RealSysfs {
     pub fn new(dry_run: bool) -> Self {
-        Self { dry_run }
+        Self {
+            dry_run,
+            gpu_cache: Mutex::new(None),
+        }
+    }
+
+    fn invalidate_gpu_cache(&self) {
+        if let Ok(mut guard) = self.gpu_cache.lock() {
+            *guard = None;
+        }
     }
 }
 
@@ -105,6 +119,12 @@ impl SysfsTransport for RealSysfs {
     }
 
     fn nvidia_smi_query(&self) -> Option<GpuSmiReading> {
+        if let Ok(guard) = self.gpu_cache.lock()
+            && let Some((ts, ref cached)) = *guard
+            && ts.elapsed() < NVIDIA_SMI_CACHE_TTL
+        {
+            return Some(cached.clone());
+        }
         let out = Command::new("nvidia-smi")
             .args([
                 "--query-gpu=power.limit,power.default_limit,power.max_limit,power.draw,temperature.gpu",
@@ -120,19 +140,24 @@ impl SysfsTransport for RealSysfs {
         if parts.len() < 5 {
             return None;
         }
-        Some(GpuSmiReading {
+        let reading = GpuSmiReading {
             limit_watts: parts[0].parse::<f32>().ok(),
             default_watts: parts[1].parse::<f32>().ok(),
             max_watts: parts[2].parse::<f32>().ok(),
             draw_watts: parts[3].parse::<f32>().ok(),
             temp_c: parts[4].parse::<u8>().ok(),
-        })
+        };
+        if let Ok(mut guard) = self.gpu_cache.lock() {
+            *guard = Some((Instant::now(), reading.clone()));
+        }
+        Some(reading)
     }
 
     fn nvidia_smi_set_power_limit(&mut self, watts: u32) -> Result<()> {
         if self.dry_run {
             return Ok(());
         }
+        self.invalidate_gpu_cache();
         let status = Command::new("nvidia-smi")
             .args(["-pl", &watts.to_string()])
             .status()
@@ -149,6 +174,7 @@ impl SysfsTransport for RealSysfs {
         if self.dry_run {
             return Ok(());
         }
+        self.invalidate_gpu_cache();
         let _ = Command::new("nvidia-smi").args(["-pm", "0"]).status();
         Ok(())
     }

@@ -1,6 +1,5 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use acer_core::keyboard::{
     cycle_frame_color, initial_phase_for_color, pulse_frame_color, thermal_frame_color,
@@ -130,7 +129,6 @@ pub struct KeyboardView {
     hex_pill: gtk4::Label,
     local_state: Rc<RefCell<KeyboardState>>,
     syncing: Rc<Cell<bool>>,
-    pending_until: Rc<Cell<Option<Instant>>>,
 }
 
 impl KeyboardView {
@@ -142,7 +140,6 @@ impl KeyboardView {
         root.set_margin_end(16);
 
         let syncing = Rc::new(Cell::new(false));
-        let pending_until: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
         let local_state = Rc::new(RefCell::new(KeyboardState::default()));
         let preview_state = Rc::new(RefCell::new(PreviewState::default()));
 
@@ -320,19 +317,38 @@ impl KeyboardView {
 
             let b = backend.clone();
             let loc = local_state.clone();
+            let mode_pill_c = mode_pill.clone();
+            let hex_pill_c = hex_pill.clone();
+            let color_dialog_c = color_dialog_btn.clone();
+            let sync_c = syncing.clone();
+            let preview_area_c = preview_area.clone();
+            let preview_state_c = preview_state.clone();
             let color_val = *color;
             btn.connect_clicked(move |_| {
-                let cc = {
+                let next_kb = {
                     let mut st = loc.borrow_mut();
                     st.color = color_val;
                     if st.effect != KeyboardEffect::Pulse {
                         st.effect = KeyboardEffect::Static;
                     }
-                    st.cc_scale
+                    st.clone()
                 };
+                sync_c.set(true);
+                color_dialog_c.set_rgba(&rgb_color_to_rgba(color_val));
+                sync_c.set(false);
+                preview_state_c.borrow_mut().keyboard = next_kb.clone();
+                let b_label = BRIGHTNESS_STEPS[brightness_step_index(next_kb.brightness)].0;
+                mode_pill_c.set_text(&format!("{} · {b_label}", next_kb.effect.label()));
+                if matches!(next_kb.effect, KeyboardEffect::Static | KeyboardEffect::Pulse) {
+                    hex_pill_c.set_text(&format!(
+                        "#{:02X}{:02X}{:02X}",
+                        color_val.r, color_val.g, color_val.b
+                    ));
+                }
+                preview_area_c.queue_draw();
                 b.send(BackendCommand::SetRgbColor {
                     color: color_val,
-                    cc_scale: cc,
+                    cc_scale: next_kb.cc_scale,
                 });
             });
 
@@ -379,11 +395,36 @@ impl KeyboardView {
             }
             let b = backend.clone();
             let sync_f = syncing.clone();
+            let loc = local_state.clone();
+            let preview_state_c = preview_state.clone();
+            let preview_area_c = preview_area.clone();
+            let mode_pill_c = mode_pill.clone();
+            let breath_anim_c = breath_anim.clone();
             let val = brightness_for_step(idx);
             btn.connect_toggled(move |t| {
                 if sync_f.get() || !t.is_active() {
                     return;
                 }
+                let next_kb = {
+                    let mut st = loc.borrow_mut();
+                    st.brightness = val;
+                    st.clone()
+                };
+                preview_state_c.borrow_mut().keyboard = next_kb.clone();
+                let b_label = BRIGHTNESS_STEPS[brightness_step_index(val)].0;
+                mode_pill_c.set_text(&format!("{} · {b_label}", next_kb.effect.label()));
+                if val == 0 && breath_anim_c.state() == adw::AnimationState::Playing {
+                    breath_anim_c.pause();
+                } else if val > 0
+                    && matches!(
+                        next_kb.effect,
+                        KeyboardEffect::Breath | KeyboardEffect::Pulse | KeyboardEffect::Cycle
+                    )
+                    && breath_anim_c.state() != adw::AnimationState::Playing
+                {
+                    breath_anim_c.play();
+                }
+                preview_area_c.queue_draw();
                 b.send(BackendCommand::SetBrightness(val));
             });
             bright_seg.append(&btn);
@@ -416,10 +457,12 @@ impl KeyboardView {
             }
             let b = backend.clone();
             let sync_f = syncing.clone();
+            let loc = local_state.clone();
             btn.connect_toggled(move |t| {
                 if sync_f.get() || !t.is_active() {
                     return;
                 }
+                loc.borrow_mut().timeout_secs = secs;
                 b.send(BackendCommand::SetKeyboardTimeout(secs));
             });
             timeout_seg.append(&btn);
@@ -497,10 +540,9 @@ impl KeyboardView {
             hex_pill,
             local_state,
             syncing,
-            pending_until,
         };
 
-        // Wire effect toggle buttons with immediate optimistic preview + pending suppression window
+        // Wire effect toggle buttons with immediate optimistic preview
         for (eff, btn) in view.effect_btns.iter() {
             let eff = *eff;
             let b = backend.clone();
@@ -509,8 +551,6 @@ impl KeyboardView {
                 if v.syncing.get() || !t.is_active() {
                     return;
                 }
-                v.pending_until
-                    .set(Some(Instant::now() + Duration::from_millis(450)));
                 let next_kb = {
                     let mut st = v.local_state.borrow_mut();
                     st.effect = eff;
@@ -531,8 +571,6 @@ impl KeyboardView {
                 if v.syncing.get() || !t.is_active() {
                     return;
                 }
-                v.pending_until
-                    .set(Some(Instant::now() + Duration::from_millis(450)));
                 let next_kb = {
                     let mut st = v.local_state.borrow_mut();
                     st.effect_speed = spd;
@@ -548,19 +586,6 @@ impl KeyboardView {
     }
 
     pub fn update(&self, kb: &KeyboardState, max_temp_c: u8) {
-        let pending_active = self
-            .pending_until
-            .get()
-            .is_some_and(|until| Instant::now() < until);
-        if pending_active {
-            let local = self.local_state.borrow().clone();
-            if kb.effect != local.effect || kb.effect_speed != local.effect_speed {
-                // Ignore stale in-flight periodic snapshot until daemon confirms new effect/speed.
-                return;
-            }
-            self.pending_until.set(None);
-        }
-
         let prev_effect = self.local_state.borrow().effect;
         *self.local_state.borrow_mut() = kb.clone();
 

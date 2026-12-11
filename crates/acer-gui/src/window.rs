@@ -231,17 +231,21 @@ impl MainWindow {
         }
     }
 
-    pub fn handle_event(&self, event: BackendEvent) {
+    pub fn handle_event(&self, event: BackendEvent, backend: &BackendHandle) {
         match event {
             BackendEvent::Connected { mode, status } => {
                 self.set_connection_mode(mode);
                 self.apply_full_status(&status);
             }
-            BackendEvent::Status(status) => {
-                self.apply_full_status(&status);
+            BackendEvent::Status { epoch, status } => {
+                if backend.is_status_current(epoch) {
+                    self.apply_full_status(&status);
+                }
             }
-            BackendEvent::Telemetry(snap) => {
-                self.apply_telemetry(&snap, None);
+            BackendEvent::Telemetry { epoch, snap } => {
+                if backend.should_apply_telemetry(epoch) {
+                    self.apply_telemetry(&snap, None);
+                }
             }
             BackendEvent::CommandError(msg) => {
                 self.show_toast(&msg);

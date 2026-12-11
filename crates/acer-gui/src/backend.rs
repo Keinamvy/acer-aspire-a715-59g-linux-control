@@ -1,10 +1,12 @@
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const TELEMETRY_HOLD_AFTER_CMD: Duration = Duration::from_millis(500);
 
 use acer_core::config::AppConfig;
 use acer_core::ec::MockEcTransport;
@@ -87,21 +89,94 @@ pub enum BackendEvent {
         mode: ConnectionMode,
         status: Box<FullStatus>,
     },
-    Telemetry(Box<TelemetrySnapshot>),
-    Status(Box<FullStatus>),
+    Telemetry {
+        epoch: u64,
+        snap: Box<TelemetrySnapshot>,
+    },
+    Status {
+        epoch: u64,
+        status: Box<FullStatus>,
+    },
     CommandError(String),
     Disconnected(String),
+}
+
+#[derive(Clone)]
+struct SyncGate {
+    pending_cmds: Arc<AtomicUsize>,
+    cmd_epoch: Arc<AtomicU64>,
+    hold_telemetry_until: Arc<Mutex<Instant>>,
+}
+
+impl SyncGate {
+    fn new() -> Self {
+        Self {
+            pending_cmds: Arc::new(AtomicUsize::new(0)),
+            cmd_epoch: Arc::new(AtomicU64::new(0)),
+            hold_telemetry_until: Arc::new(Mutex::new(Instant::now())),
+        }
+    }
+
+    fn bump_for_command(&self) {
+        self.pending_cmds.fetch_add(1, Ordering::SeqCst);
+        self.cmd_epoch.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn mark_command_settled(&self) -> bool {
+        let prev = self.pending_cmds.fetch_sub(1, Ordering::SeqCst);
+        let settled = prev <= 1;
+        if settled {
+            self.hold_telemetry();
+        }
+        settled
+    }
+
+    fn hold_telemetry(&self) {
+        if let Ok(mut guard) = self.hold_telemetry_until.lock() {
+            *guard = Instant::now() + TELEMETRY_HOLD_AFTER_CMD;
+        }
+    }
+
+    fn current_epoch(&self) -> u64 {
+        self.cmd_epoch.load(Ordering::SeqCst)
+    }
+
+    fn is_status_current(&self, epoch: u64) -> bool {
+        self.pending_cmds.load(Ordering::SeqCst) == 0 && self.current_epoch() == epoch
+    }
+
+    fn should_apply_telemetry(&self, epoch: u64) -> bool {
+        if !self.is_status_current(epoch) {
+            return false;
+        }
+        self.hold_telemetry_until
+            .lock()
+            .map(|until| Instant::now() >= *until)
+            .unwrap_or(true)
+    }
 }
 
 pub struct BackendHandle {
     pub cmd_tx: mpsc::Sender<BackendCommand>,
     pub event_rx: mpsc::Receiver<BackendEvent>,
     stop_flag: Arc<AtomicBool>,
+    gate: SyncGate,
 }
 
 impl BackendHandle {
     pub fn send(&self, cmd: BackendCommand) {
+        if !matches!(cmd, BackendCommand::Shutdown | BackendCommand::Refresh) {
+            self.gate.bump_for_command();
+        }
         let _ = self.cmd_tx.send(cmd);
+    }
+
+    pub fn is_status_current(&self, epoch: u64) -> bool {
+        self.gate.is_status_current(epoch)
+    }
+
+    pub fn should_apply_telemetry(&self, epoch: u64) -> bool {
+        self.gate.should_apply_telemetry(epoch)
     }
 
     pub fn shutdown(&self) {
@@ -114,17 +189,19 @@ pub fn spawn_backend(demo: bool, socket_path: PathBuf) -> BackendHandle {
     let (cmd_tx, cmd_rx) = mpsc::channel::<BackendCommand>();
     let (event_tx, event_rx) = mpsc::channel::<BackendEvent>();
     let stop_flag = Arc::new(AtomicBool::new(false));
+    let gate = SyncGate::new();
 
     if demo {
-        spawn_demo_workers(cmd_rx, event_tx, stop_flag.clone());
+        spawn_demo_workers(cmd_rx, event_tx, stop_flag.clone(), gate.clone());
     } else {
-        spawn_socket_workers(socket_path, cmd_rx, event_tx, stop_flag.clone());
+        spawn_socket_workers(socket_path, cmd_rx, event_tx, stop_flag.clone(), gate.clone());
     }
 
     BackendHandle {
         cmd_tx,
         event_rx,
         stop_flag,
+        gate,
     }
 }
 
@@ -132,6 +209,7 @@ fn spawn_demo_workers(
     cmd_rx: mpsc::Receiver<BackendCommand>,
     event_tx: mpsc::Sender<BackendEvent>,
     stop_flag: Arc<AtomicBool>,
+    gate: SyncGate,
 ) {
     let ctrl = Arc::new(Mutex::new(AcerController::new(
         MockEcTransport::default(),
@@ -154,31 +232,50 @@ fn spawn_demo_workers(
     let ctrl_cmd = ctrl.clone();
     let tx_cmd = event_tx.clone();
     let stop_cmd = stop_flag.clone();
+    let gate_cmd = gate.clone();
     thread::spawn(move || {
         while let Ok(cmd) = cmd_rx.recv() {
             if matches!(cmd, BackendCommand::Shutdown) || stop_cmd.load(Ordering::Relaxed) {
                 break;
             }
-            let Ok(mut guard) = ctrl_cmd.lock() else {
-                continue;
+            let is_refresh = matches!(cmd, BackendCommand::Refresh);
+            let res = {
+                let Ok(mut guard) = ctrl_cmd.lock() else {
+                    if !is_refresh {
+                        gate_cmd.mark_command_settled();
+                    }
+                    continue;
+                };
+                let r = apply_demo_command(&mut guard, &cmd);
+                let settled = if is_refresh {
+                    true
+                } else {
+                    gate_cmd.mark_command_settled()
+                };
+                let full = guard.full_status(r.as_ref().copied().unwrap_or(true));
+                (r, settled, full)
             };
-            match apply_demo_command(&mut guard, &cmd) {
-                Ok(include_periph) => {
-                    if let Ok(status) = guard.full_status(include_periph) {
-                        let _ = tx_cmd.send(BackendEvent::Status(Box::new(status)));
-                    }
+            let (apply_res, settled, full_res) = res;
+            if let Err(msg) = apply_res {
+                gate_cmd.hold_telemetry();
+                let _ = tx_cmd.send(BackendEvent::CommandError(msg));
+                if settled && let Ok(status) = full_res {
+                    let _ = tx_cmd.send(BackendEvent::Status {
+                        epoch: gate_cmd.current_epoch(),
+                        status: Box::new(status),
+                    });
                 }
-                Err(msg) => {
-                    let _ = tx_cmd.send(BackendEvent::CommandError(msg));
-                    if let Ok(status) = guard.full_status(true) {
-                        let _ = tx_cmd.send(BackendEvent::Status(Box::new(status)));
-                    }
-                }
+            } else if settled && let Ok(status) = full_res {
+                let _ = tx_cmd.send(BackendEvent::Status {
+                    epoch: gate_cmd.current_epoch(),
+                    status: Box::new(status),
+                });
             }
         }
     });
 
     // Periodic 1.5s telemetry ticker
+    let gate_tel = gate;
     thread::spawn(move || {
         let mut tick_idx: u64 = 0;
         while !stop_flag.load(Ordering::Relaxed) {
@@ -187,6 +284,7 @@ fn spawn_demo_workers(
                 break;
             }
             tick_idx = tick_idx.wrapping_add(1);
+            let epoch = gate_tel.current_epoch();
             if let Ok(mut guard) = ctrl.lock() {
                 // Subtle realistic thermal drift in demo mode so gauges visibly animate.
                 let phase = ((tick_idx % 4) as i16) - 1;
@@ -206,7 +304,10 @@ fn spawn_demo_workers(
                 guard.ec.transport.ram[0x0B] = (base_gpu + phase).clamp(30, 90) as u8;
 
                 if let Ok(snap) = guard.snapshot_telemetry() {
-                    let _ = event_tx.send(BackendEvent::Telemetry(Box::new(snap)));
+                    let _ = event_tx.send(BackendEvent::Telemetry {
+                        epoch,
+                        snap: Box::new(snap),
+                    });
                 }
             }
         }
@@ -323,28 +424,48 @@ fn spawn_socket_workers(
     cmd_rx: mpsc::Receiver<BackendCommand>,
     event_tx: mpsc::Sender<BackendEvent>,
     stop_flag: Arc<AtomicBool>,
+    gate: SyncGate,
 ) {
     // Dedicated command thread (separate IPC socket so unsolicited telemetry never collides with SyncIpcClient::send)
     let cmd_sock = socket_path.clone();
     let cmd_tx = event_tx.clone();
     let cmd_stop = stop_flag.clone();
+    let gate_cmd = gate.clone();
     thread::spawn(move || {
         let mut client: Option<SyncIpcClient> = None;
         while let Ok(cmd) = cmd_rx.recv() {
             if matches!(cmd, BackendCommand::Shutdown) || cmd_stop.load(Ordering::Relaxed) {
                 break;
             }
+            let is_refresh = matches!(cmd, BackendCommand::Refresh);
             let (req, include_peripherals) = match command_to_ipc(&cmd) {
                 Some(pair) => pair,
-                None => continue,
+                None => {
+                    if !is_refresh {
+                        gate_cmd.mark_command_settled();
+                    }
+                    continue;
+                }
             };
 
-            let res = send_with_reconnect(&cmd_sock, &mut client, req, include_peripherals);
+            let res = send_mutation_with_coalesce(
+                &cmd_sock,
+                &mut client,
+                req,
+                include_peripherals,
+                &gate_cmd,
+                is_refresh,
+            );
             match res {
-                Ok(status) => {
-                    let _ = cmd_tx.send(BackendEvent::Status(Box::new(status)));
+                Ok(Some(status)) => {
+                    let _ = cmd_tx.send(BackendEvent::Status {
+                        epoch: gate_cmd.current_epoch(),
+                        status: Box::new(status),
+                    });
                 }
+                Ok(None) => {}
                 Err(msg) => {
+                    gate_cmd.hold_telemetry();
                     let _ = cmd_tx.send(BackendEvent::CommandError(msg));
                 }
             }
@@ -357,7 +478,13 @@ fn spawn_socket_workers(
         let mut reported_disconnect = false;
 
         while !stop_flag.load(Ordering::Relaxed) {
-            match connect_and_stream_telemetry(&socket_path, &mut next_id, &event_tx, &stop_flag) {
+            match connect_and_stream_telemetry(
+                &socket_path,
+                &mut next_id,
+                &event_tx,
+                &stop_flag,
+                &gate,
+            ) {
                 Ok(()) => break,
                 Err(err) => {
                     if !reported_disconnect {
@@ -371,12 +498,76 @@ fn spawn_socket_workers(
     });
 }
 
-fn send_with_reconnect(
+fn send_mutation_with_coalesce(
     socket_path: &PathBuf,
     client_slot: &mut Option<SyncIpcClient>,
     request: IpcRequest,
     include_peripherals: bool,
-) -> Result<FullStatus, String> {
+    gate: &SyncGate,
+    is_refresh: bool,
+) -> Result<Option<FullStatus>, String> {
+    let mut mut_err: Option<String> = None;
+    let mut direct_status: Option<FullStatus> = None;
+
+    for attempt in 0..2 {
+        if client_slot.is_none() {
+            match SyncIpcClient::connect(socket_path) {
+                Ok(c) => *client_slot = Some(c),
+                Err(_) => {
+                    mut_err = Some("Daemon offline".to_string());
+                    break;
+                }
+            }
+        }
+
+        let client = client_slot.as_mut().unwrap();
+        match client.send(request.clone()) {
+            Ok(IpcResponse::Status(full)) => {
+                direct_status = Some(*full);
+                mut_err = None;
+                break;
+            }
+            Ok(IpcResponse::Error { message }) => {
+                mut_err = Some(message);
+                break;
+            }
+            Ok(_) => {
+                mut_err = None;
+                break;
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                let is_io = msg.contains("socket") || msg.contains("Broken pipe");
+                if is_io && attempt == 0 {
+                    *client_slot = None;
+                    continue;
+                }
+                mut_err = Some(msg);
+                break;
+            }
+        }
+    }
+
+    let settled = if is_refresh {
+        gate.hold_telemetry();
+        true
+    } else {
+        gate.mark_command_settled()
+    };
+
+    if let Some(err) = mut_err {
+        return Err(err);
+    }
+
+    // If more user toggles are queued behind this one, skip the redundant GetStatus roundtrip.
+    if !settled {
+        return Ok(None);
+    }
+
+    if let Some(full) = direct_status {
+        return Ok(Some(full));
+    }
+
     for attempt in 0..2 {
         if client_slot.is_none() {
             *client_slot = Some(
@@ -384,27 +575,12 @@ fn send_with_reconnect(
                     .map_err(|_| "Daemon offline".to_string())?,
             );
         }
-
         let client = client_slot.as_mut().unwrap();
-        match client.send(request.clone()) {
-            Ok(IpcResponse::Status(full)) => return Ok(*full),
-            Ok(_) => {
-                match client.send(IpcRequest::GetStatus {
-                    include_peripherals,
-                }) {
-                    Ok(IpcResponse::Status(full)) => return Ok(*full),
-                    Ok(other) => {
-                        return Err(format!("Unexpected daemon response: {other:?}"));
-                    }
-                    Err(e) => {
-                        if attempt == 0 {
-                            *client_slot = None;
-                            continue;
-                        }
-                        return Err(e.to_string());
-                    }
-                }
-            }
+        match client.send(IpcRequest::GetStatus {
+            include_peripherals,
+        }) {
+            Ok(IpcResponse::Status(full)) => return Ok(Some(*full)),
+            Ok(other) => return Err(format!("Unexpected daemon response: {other:?}")),
             Err(e) => {
                 let msg = e.to_string();
                 let is_io = msg.contains("socket") || msg.contains("Broken pipe");
@@ -424,6 +600,7 @@ fn connect_and_stream_telemetry(
     next_id: &mut u64,
     event_tx: &mpsc::Sender<BackendEvent>,
     stop_flag: &AtomicBool,
+    gate: &SyncGate,
 ) -> Result<(), String> {
     let mut stream = UnixStream::connect(socket_path).map_err(|_| "Daemon offline".to_string())?;
     let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
@@ -485,19 +662,25 @@ fn connect_and_stream_telemetry(
 
     while !stop_flag.load(Ordering::Relaxed) {
         match read_ipc_line(&mut reader, &mut line_buf) {
-            Ok(Some(msg)) => match msg.response {
-                IpcResponse::Telemetry(snap) => {
-                    let _ = event_tx.send(BackendEvent::Telemetry(snap));
+            Ok(Some(msg)) => {
+                let epoch = gate.current_epoch();
+                match msg.response {
+                    IpcResponse::Telemetry(snap) => {
+                        let _ = event_tx.send(BackendEvent::Telemetry { epoch, snap });
+                    }
+                    IpcResponse::Status(full) => {
+                        let _ = event_tx.send(BackendEvent::Status {
+                            epoch,
+                            status: full,
+                        });
+                    }
+                    IpcResponse::Error { message } => {
+                        let _ = event_tx.send(BackendEvent::CommandError(message));
+                    }
+                    IpcResponse::Ok | IpcResponse::Pong { .. } => {}
+                    _ => {}
                 }
-                IpcResponse::Status(full) => {
-                    let _ = event_tx.send(BackendEvent::Status(full));
-                }
-                IpcResponse::Error { message } => {
-                    let _ = event_tx.send(BackendEvent::CommandError(message));
-                }
-                IpcResponse::Ok | IpcResponse::Pong { .. } => {}
-                _ => {}
-            },
+            }
             Ok(None) => continue,
             Err(e) => return Err(e),
         }
